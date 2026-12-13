@@ -61,12 +61,14 @@ export class DecorMeshFactory {
         break;
       case 'treasure-chest':
         this.buildTreasureChest(group);
+        bubbleOffset = new THREE.Vector3(0, 0.48, 0.31);
         break;
       case 'shipwreck':
         this.buildShipwreck(group);
         break;
       case 'air-diffuser':
         this.buildAirDiffuser(group);
+        bubbleOffset = new THREE.Vector3(0, 0.235, 0);
         break;
       default:
         this.buildDragonRock(group);

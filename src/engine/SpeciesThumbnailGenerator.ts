@@ -1,3 +1,4 @@
+import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 import { FISH_SPECIES } from '../data/fishSpecies';
 import { FishMeshFactory } from './FishMeshFactory';
@@ -13,8 +14,8 @@ export function generateFishThumbnails(): Record<string, string> {
     return Object.fromEntries(cachedThumbnails);
   }
 
-  const width = 180;
-  const height = 112;
+  const width = 320;
+  const height = 192;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -29,10 +30,10 @@ export function generateFishThumbnails(): Record<string, string> {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 20);
 
-  const hemi = new THREE.HemisphereLight(0xeef8ff, 0x1e293b, 1.25);
-  const key = new THREE.DirectionalLight(0xffffff, 2.3);
+  const hemi = new THREE.HemisphereLight(0xeef8ff, 0xaec4df, 1.52);
+  const key = new THREE.DirectionalLight(0xfff3da, 2.1);
   key.position.set(2.4, 2.2, 2.8);
-  const rim = new THREE.DirectionalLight(0x93c5fd, 0.9);
+  const rim = new THREE.DirectionalLight(0xa2edff, 2.45);
   rim.position.set(-2.0, 1.0, -2.2);
   scene.add(hemi, key, rim);
 
@@ -48,16 +49,17 @@ export function generateFishThumbnails(): Record<string, string> {
     // Slight 3/4 side-profile facing right (+X on screen -> fish nose +Z rotated by +PI/2 around Y)
     rig.root.rotation.set(0.06, Math.PI * 0.44, 0);
     rig.tailPivot.rotation.y = 0.16;
+    rig.puffer?.pose(0.82);
 
     scene.add(rig.root);
     rig.root.updateMatrixWorld(true);
 
-    box.setFromObject(rig.bodyGroup);
+    box.setFromObject(rig.bodyGroup, true);
     box.getCenter(center);
     box.getSize(size);
 
-    const maxDim = Math.max(size.x * 0.72, size.y * 1.15, 0.45);
-    const dist = maxDim / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))) * 1.42;
+    const maxDim = Math.max(size.x / camera.aspect, size.y, 0.36);
+    const dist = maxDim / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))) * 1.14;
 
     camera.position.set(center.x, center.y + 0.03, center.z + dist);
     camera.lookAt(center);
@@ -66,6 +68,7 @@ export function generateFishThumbnails(): Record<string, string> {
     cachedThumbnails.set(species.id, renderer.domElement.toDataURL('image/png'));
 
     scene.remove(rig.root);
+    disposeMeshes(rig.root);
   }
 
   factory.dispose();

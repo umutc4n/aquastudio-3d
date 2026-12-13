@@ -1,3 +1,4 @@
+import { EcosystemReadings } from './EcosystemReadings';
 import React, { useRef } from 'react';
 import {
   Box,
@@ -10,7 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { computeVolumeLiters, TANK_SIZE_PRESETS } from '../engine/constants';
-import { AquariumExportPayload, TankSizeCm, WaterType } from '../types/aquarium';
+import { AquariumExportPayload, TankSizeCm, TankStats, WaterType } from '../types/aquarium';
 import { DraggablePanel } from './DraggablePanel';
 
 interface TankSettingsPanelProps {
@@ -19,9 +20,10 @@ interface TankSettingsPanelProps {
   waterTempC: number;
   targetTempC: number;
   heaterOn: boolean;
-  algaePct: number;
-  glassCleaning: boolean;
-  cleanedWasteCount: number;
+  ecology: TankStats;
+  onRinse: () => void;
+  onTopUp: () => void;
+  onReadError: () => void;
   onWaterTypeChange: (type: WaterType) => void;
   onTankSizeChange: (size: TankSizeCm) => void;
   onTargetTempChange: (tempC: number) => void;
@@ -40,9 +42,10 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
   waterTempC,
   targetTempC,
   heaterOn,
-  algaePct,
-  glassCleaning,
-  cleanedWasteCount,
+  ecology,
+  onRinse,
+  onTopUp,
+  onReadError,
   onWaterTypeChange,
   onTankSizeChange,
   onTargetTempChange,
@@ -54,10 +57,18 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
   zIndex,
   onFocus,
 }) => {
+  const { algaePct, glassCleaning, bottomFoodEaten, nutrientPct, growthPerMinute,
+    uneatenFood, wasteCount, lighting } = ecology;
+  const nutrients = nutrientPct < 10 ? 'Çok düşük' : nutrientPct < 35 ? 'Düşük' : nutrientPct < 70 ? 'Orta' : 'Yüksek';
+  const trend = lighting === 'night' ? 'Ay ışığında büyüme durur.'
+    : nutrientPct === 0 ? 'Büyüme için çözünmüş besin yetersiz.'
+    : Math.abs(growthPerMinute) < 0.01 ? 'Yosun yoğunluğu dengede.'
+    : 'Yosun ' + (growthPerMinute > 0 ? 'artışı ' : 'azalışı ')
+      + Math.abs(growthPerMinute).toFixed(2).replace('.', ',') + ' puan/dk';
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initialX = Math.max(14, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 348);
   const volumeLiters = computeVolumeLiters(tankSize);
-  const recommendedFish = Math.max(4, Math.round(volumeLiters / 14));
+
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -68,9 +79,10 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
         const parsed = JSON.parse(String(reader.result)) as AquariumExportPayload;
         onImportJson(parsed);
       } catch {
-        // Ignore invalid JSON
+        onReadError();
       }
     };
+    reader.onerror = onReadError;
     reader.readAsText(file);
     e.target.value = '';
   };
@@ -109,7 +121,7 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
                 waterType === 'freshwater' ? 'text-zinc-600' : 'text-zinc-400'
               }`}
             >
-              pH 6.8 · 0 ppt
+              Ayrı kayıt
             </div>
           </button>
 
@@ -129,11 +141,14 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
                 waterType === 'saltwater' ? 'text-zinc-600' : 'text-zinc-400'
               }`}
             >
-              pH 8.2 · 35 ppt
+              Ayrı kayıt
             </div>
           </button>
         </div>
       </div>
+
+      <p className="mb-3 text-[10px] text-zinc-400">Su tipini değiştirince mevcut tank kaydedilir ve zamanı durur.</p>
+      <EcosystemReadings stats={ecology} onRinse={onRinse} onTopUp={onTopUp} />
 
       {/* 2. Live Thermostat & Glass Algae Maintenance */}
       <div className="py-3 border-t border-white/[0.07] space-y-2.5">
@@ -177,22 +192,36 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
         {/* Glass Algae & Magnetic Scraper */}
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="text-[11px] text-zinc-400">
-            Cam yosunu: <span className="text-stone-200 font-medium tabular-nums">%{algaePct}</span>
+            Cam yosunu <span className="text-stone-200 font-medium tabular-nums">%{algaePct.toLocaleString('tr-TR')}</span>
           </div>
           <button
             type="button"
             onClick={onCleanGlass}
             disabled={glassCleaning}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-[11px] font-medium text-stone-100 disabled:opacity-50 transition-colors"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-[11px] font-medium text-stone-100 disabled:opacity-50 motion-safe:transition-colors focus-visible:outline focus-visible:outline-cyan-200"
           >
             <Sparkles className="w-3 h-3" />
             {glassCleaning ? 'Siliniyor...' : 'Cam Temizle'}
           </button>
         </div>
 
-        {cleanedWasteCount > 0 && (
+        <div className="space-y-1 rounded-lg bg-white/[0.035] px-2.5 py-2 text-[11px] text-stone-300">
+          <div className="flex justify-between">
+            <span>Çözünmüş besin</span>
+            <span className="font-medium">{nutrients}</span>
+          </div>
+          <div className="flex justify-between tabular-nums">
+            <span>Kalan yem {uneatenFood}</span>
+            <span>Balık atığı {wasteCount}</span>
+          </div>
+          <p className="text-cyan-100/80">
+            {glassCleaning ? 'Silecek ön ve yan camları tarıyor.' : trend}
+          </p>
+        </div>
+
+        {bottomFoodEaten > 0 && (
           <div className="text-[10px] text-emerald-400/90">
-            Çöpçü balıklar şimdiye kadar {cleanedWasteCount} taban atığı temizledi.
+            Çöpçü balıklar dipte {bottomFoodEaten} yem parçası bulup yedi.
           </div>
         )}
       </div>
@@ -294,16 +323,17 @@ export const TankSettingsPanel: React.FC<TankSettingsPanelProps> = ({
         </div>
 
         <div className="mt-2.5 text-[11px] text-zinc-400 flex justify-between">
-          <span>Önerilen kapasite</span>
-          <span className="text-stone-200 tabular-nums">~{recommendedFish} balık</span>
+          <span>Tahmini su hacmi</span>
+          <span className="text-stone-200 tabular-nums">{ecology.readings.liters.toFixed(1)} L</span>
         </div>
       </div>
 
       {/* 4. JSON Export / Import */}
       <div className="pt-3 border-t border-white/[0.07]">
         <div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-2">
-          Tasarımı Kaydet / Yükle (JSON)
+          Akvaryumu Kaydet / Yükle (JSON)
         </div>
+        <p className="mb-2 text-[11px] text-zinc-400">İçe aktarma, dosyadaki su tipinin mevcut kaydını değiştirir.</p>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"

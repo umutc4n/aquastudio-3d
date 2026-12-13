@@ -12,6 +12,21 @@ export class AmbientAudioEngine {
   private enabled = false;
   private filterRunning = true;
   private waterChanging = false;
+  private aerators = 0;
+  private flow = 1;
+  private paused = false;
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.syncGains();
+  }
+
+  public setEquipment(count: number, flow: number): void {
+    if (count === this.aerators && Math.abs(flow - this.flow) < 0.01) return;
+    this.aerators = count;
+    this.flow = flow;
+    this.syncGains();
+  }
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -120,7 +135,9 @@ export class AmbientAudioEngine {
   private syncGains(): void {
     if (!this.ctx || !this.filterFlowGain || !this.siphonGain) return;
     const t = this.ctx.currentTime;
-    this.filterFlowGain.gain.setTargetAtTime(this.filterRunning ? 0.28 : 0.02, t, 0.25);
+    this.masterGain?.gain.setTargetAtTime(this.paused || !this.enabled ? 0 : 0.32, t, 0.15);
+    this.bubbleGain?.gain.setTargetAtTime(Math.min(0.22, this.aerators * 0.14), t, 0.25);
+    this.filterFlowGain.gain.setTargetAtTime(this.filterRunning ? 0.28 * this.flow : 0, t, 0.25);
     this.siphonGain.gain.setTargetAtTime(this.waterChanging ? 0.36 : 0.0001, t, 0.2);
   }
 

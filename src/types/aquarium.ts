@@ -30,7 +30,10 @@ export type FishBodyShape =
   | 'piranha'
   | 'eel'
   | 'shark'
-  | 'lionfish';
+  | 'lionfish'
+  | 'puffer'
+  | 'fantail'
+  | 'butterfly';
 
 export type TrophicRole = 'herbivore' | 'omnivore' | 'carnivore' | 'predator';
 
@@ -67,11 +70,11 @@ export interface FishSpecies {
   temperature: string;
   minTempC: number;
   maxTempC: number;
-  phRange: string;
+  phRange: readonly [number, number];
   minSizeCm: number;
   maxSizeCm: number;
   minTankLiters: number;
-  lifespan: string;
+  lifespanYears: readonly [number, number];
   swimZone: SwimZone;
   behavior: FishBehaviorProfile;
   behaviorLabel: string;
@@ -98,7 +101,15 @@ export interface FishSpecies {
     | 'piranha'
     | 'eel'
     | 'shark'
-    | 'lionfish';
+    | 'lionfish'
+    | 'pea'
+    | 'porcupine'
+    | 'guppy'
+    | 'fantail'
+    | 'barb'
+    | 'copperband'
+    | 'emperor'
+    | 'banggai';
   description: string;
   careTips: string;
   funFact: string;
@@ -153,7 +164,46 @@ export interface EcosystemEvent {
   timestamp: string;
 }
 
+export interface WaterReadings {
+  oxygen: number;
+  co2: number;
+  salinity: number;
+  ph: number;
+  tan: number;
+  freeAmmonia: number;
+  nitrite: number;
+  nitrate: number;
+  bacteriaPct: number;
+  flowPct: number;
+  liters: number;
+  temp: number;
+}
+
+export interface IndividualStats {
+  uid: string;
+  speciesId: string;
+  size: number;
+  health: number;
+  hunger: number;
+  stress: number;
+  cause: string;
+  selected: boolean;
+  stage: string;
+  age: number;
+  female: boolean;
+  sick: boolean;
+  brood: number;
+}
+
 export interface TankStats {
+  time: string;
+  speed: import('../engine/SimulationClock').Speed;
+  paused: boolean;
+  automatic: boolean;
+  readings: WaterReadings;
+  individuals: IndividualStats[];
+  missingLiters: number;
+  aerators: number;
   totalFish: number;
   totalDecor: number;
   speciesCounts: Record<string, number>;
@@ -167,16 +217,20 @@ export interface TankStats {
   volumeLiters: number;
   waterQualityPct: number;
   algaePct: number;
+  nutrientPct: number;
+  growthPerMinute: number;
+  uneatenFood: number;
   glassCleaning: boolean;
   filterRunning: boolean;
   waterChanging: boolean;
   wasteCount: number;
-  cleanedWasteCount: number;
+  bottomFoodEaten: number;
   healthWarnings: string[];
   ecosystemEvents: EcosystemEvent[];
 }
 
 export interface AquariumExportPayload {
+  simulation?: import('../engine/SimulationState').SimulationState;
   version: number;
   waterType: WaterType;
   lighting: LightingPreset;

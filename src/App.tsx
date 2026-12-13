@@ -1,3 +1,4 @@
+import { WaterChemistry } from './engine/ecology/WaterChemistry';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Camera, Eye } from 'lucide-react';
 import { DesignStudioPanel } from './components/DesignStudioPanel';
@@ -23,6 +24,11 @@ import {
 
 const INITIAL_STATS: TankStats = {
   totalFish: 0,
+  individuals: [],
+  paused: false, automatic: true, time: '1. gün · 08:00', speed: 1,
+  readings: new WaterChemistry().read(183.6, 25.5),
+  missingLiters: 0,
+  aerators: 0,
   totalDecor: 0,
   speciesCounts: {},
   speciesSizesCm: {},
@@ -35,11 +41,14 @@ const INITIAL_STATS: TankStats = {
   volumeLiters: computeVolumeLiters(DEFAULT_TANK_SIZE_CM),
   waterQualityPct: 100,
   algaePct: 0,
+  nutrientPct: 0,
+  growthPerMinute: 0,
+  uneatenFood: 0,
   glassCleaning: false,
   filterRunning: true,
   waterChanging: false,
   wasteCount: 0,
-  cleanedWasteCount: 0,
+  bottomFoodEaten: 0,
   healthWarnings: [],
   ecosystemEvents: [],
 };
@@ -61,7 +70,7 @@ export const App: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [topPanel, setTopPanel] = useState<'left' | 'right'>('left');
 
-  // Generate crisp 3D side-profile portraits for all 10 fish species once
+  // Generate crisp 3D side-profile portraits for all fish species once
   const fishThumbnails = useMemo(() => {
     try {
       return generateFishThumbnails();
@@ -147,9 +156,13 @@ export const App: React.FC = () => {
   }, []);
 
   const handleFeedFish = useCallback(() => {
-    engineRef.current?.dropFood();
+    const added = engineRef.current?.dropFood() ?? 0;
+    if (!added) {
+      showToast('Tankta hâlâ yem var. Yeni yem eklenmedi.');
+      return;
+    }
     setFeedPulse(true);
-    showToast('Balıklara yem verildi!');
+    showToast(added + ' parça yem eklendi');
     window.setTimeout(() => setFeedPulse(false), 260);
   }, [showToast]);
 
@@ -194,13 +207,13 @@ export const App: React.FC = () => {
     link.download = `aquastudio-tasarim-${Date.now()}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast('Akvaryum tasarımı JSON olarak dışa aktarıldı');
+    showToast('Akvaryum ve canlılar JSON olarak kaydedildi');
   }, [showToast]);
 
   const handleImportJson = useCallback(
     (payload: AquariumExportPayload) => {
       const ok = engineRef.current?.importConfig(payload);
-      showToast(ok ? 'Akvaryum tasarımı yüklendi' : 'Geçersiz tasarım dosyası');
+      showToast(ok ? 'Akvaryum yüklendi' : 'Geçersiz akvaryum dosyası');
     },
     [showToast]
   );
@@ -340,6 +353,9 @@ export const App: React.FC = () => {
             stats={stats}
             onModeChange={handleModeChange}
             onLightingChange={handleLightingChange}
+            onPause={() => engineRef.current?.togglePause()}
+            onSpeed={speed => engineRef.current?.setSpeed(speed)}
+            onAutoLight={() => engineRef.current?.autoLight()}
             onFeedFish={handleFeedFish}
             onToggleFilter={handleToggleFilter}
             onWaterChange={handleWaterChange}
@@ -402,9 +418,10 @@ export const App: React.FC = () => {
               waterTempC={stats.waterTempC}
               targetTempC={stats.targetTempC}
               heaterOn={stats.heaterOn}
-              algaePct={stats.algaePct}
-              glassCleaning={stats.glassCleaning}
-              cleanedWasteCount={stats.cleanedWasteCount}
+              ecology={stats}
+              onTopUp={() => engineRef.current?.topUp()}
+              onRinse={() => engineRef.current?.rinseFilter()}
+              onReadError={() => showToast('Akvaryum dosyası okunamadı. Geçerli bir JSON seç.')}
               onWaterTypeChange={handleWaterTypeChange}
               onTankSizeChange={handleTankSizeChange}
               onTargetTempChange={handleTargetTempChange}
@@ -421,6 +438,8 @@ export const App: React.FC = () => {
             selectedSpecies && (
               <SpeciesDetailPanel
                 species={selectedSpecies}
+                individuals={stats.individuals.filter(fish => fish.speciesId === selectedSpecies.id)}
+                onFollow={uid => engineRef.current?.followIndividual(uid)}
                 thumbnailUrl={fishThumbnails[selectedSpecies.id]}
                 activeWaterType={stats.waterType}
                 volumeLiters={stats.volumeLiters}
@@ -431,7 +450,8 @@ export const App: React.FC = () => {
                 onChangeSizeCm={(cm) => handleChangeSpeciesSizeCm(selectedSpecies.id, cm)}
                 onAddFish={() => handleAddFish(selectedSpecies.id)}
                 onRemoveFish={() => handleRemoveFish(selectedSpecies.id)}
-                onFocusFish={() => engineRef.current?.focusSpecies(selectedSpecies.id)}
+                onInflate={() => engineRef.current?.showInflation(selectedSpecies.id)}
+                onFocusFish={() => engineRef.current?.focusSpecies(selectedSpecies.id, true)}
                 onClose={() => {
                   setSelectedSpeciesId(null);
                   engineRef.current?.stopFollowingFish();

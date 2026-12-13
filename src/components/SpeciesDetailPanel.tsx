@@ -1,11 +1,13 @@
 import React from 'react';
 import { Crosshair, Info, Minus, Plus, Ruler, ShieldAlert } from 'lucide-react';
 import { getEffectiveMaxSizeCm } from '../data/fishSpecies';
-import { FishSpecies, TrophicRole, WaterType } from '../types/aquarium';
+import { FishSpecies, IndividualStats, TrophicRole, WaterType } from '../types/aquarium';
 import { DraggablePanel } from './DraggablePanel';
 
 interface SpeciesDetailPanelProps {
   species: FishSpecies;
+  individuals: IndividualStats[];
+  onFollow: (id: string) => void;
   thumbnailUrl?: string;
   activeWaterType: WaterType;
   volumeLiters: number;
@@ -14,6 +16,7 @@ interface SpeciesDetailPanelProps {
   onChangeSizeCm: (cm: number) => void;
   onAddFish: () => void;
   onRemoveFish: () => void;
+  onInflate: () => void;
   onFocusFish: () => void;
   onClose: () => void;
   zIndex: number;
@@ -29,6 +32,8 @@ const TROPHIC_LABELS: Record<TrophicRole, string> = {
 
 export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
   species,
+  individuals,
+  onFollow,
   thumbnailUrl,
   activeWaterType,
   volumeLiters,
@@ -37,6 +42,7 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
   onChangeSizeCm,
   onAddFish,
   onRemoveFish,
+  onInflate,
   onFocusFish,
   onClose,
   zIndex,
@@ -100,6 +106,31 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
         )}
       </div>
 
+      {individuals.length > 0 && (
+        <section aria-label="Bireysel sağlık" className="mb-3">
+          <h3 className="mb-1.5 text-[11px] text-zinc-400">Bireysel sağlık · Yakından izlemek için seç</h3>
+          <div className="max-h-36 space-y-1 overflow-y-auto">
+            {individuals.map(fish => (
+              <button key={fish.uid} type="button" aria-pressed={fish.selected}
+                onClick={() => onFollow(fish.uid)}
+                className="w-full rounded-lg bg-white/5 p-2 text-left text-[11px] text-stone-300 hover:bg-white/10 aria-pressed:bg-cyan-300/10 motion-safe:transition-colors focus-visible:outline-cyan-200">
+                <span className="flex justify-between text-stone-100">
+                  <strong>#{fish.uid.slice(5)} · {fish.size.toFixed(1)} cm</strong>
+                  <span>Sağlık %{fish.health}</span>
+                </span>
+                <span className="block my-0.5 text-zinc-400">
+                  {fish.stage} · {fish.female ? 'Dişi' : 'Erkek'} · {Math.floor(fish.age)} günlük
+                  {fish.brood > 0 && ' · Yavru gelişimi ' + Math.ceil(fish.brood) + ' gün'}
+                </span>
+                {fish.sick && <strong className="text-amber-300">Hasta · </strong>}
+                <span>Açlık %{fish.hunger} · Stres %{fish.stress}</span>
+                {fish.cause && <span className="text-amber-200"> · {fish.cause}</span>}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Action Buttons */}
       <div className="grid grid-cols-3 gap-1.5 mb-3">
         <button
@@ -130,12 +161,22 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
         </button>
       </div>
 
+      {species.bodyShape === 'puffer' && countInTank > 0 && (
+        <button
+          type="button"
+          onClick={onInflate}
+          className="mb-3 w-full rounded-lg border border-cyan-200/30 bg-cyan-200/10 py-2 text-xs font-medium text-cyan-100 motion-safe:transition-colors hover:bg-cyan-200/20 focus-visible:outline focus-visible:outline-cyan-200"
+        >
+          Şişmeyi yakından izle
+        </button>
+      )}
+
       {/* Interactive Fish Size Slider with Tank-Volume Biological Stunting */}
       <div className="mb-3 rounded-lg bg-white/[0.03] border border-white/[0.07] p-2.5">
         <div className="flex items-center justify-between text-[11px] mb-1">
           <span className="inline-flex items-center gap-1 text-zinc-400">
             <Ruler className="w-3 h-3" />
-            Balık Boyu Ayarı
+            Yetişkin ve yeni balık boyu
           </span>
           <span className="font-mono text-stone-100 font-medium">{clampedSize.toFixed(1)} cm</span>
         </div>
@@ -168,13 +209,13 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
         <div>
           <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Sıcaklık / pH</dt>
           <dd className="text-stone-200 font-medium mt-0.5">
-            {species.temperature} · {species.phRange}
+            {species.temperature} · {species.phRange.map(n => n.toFixed(1)).join(' – ')}
           </dd>
         </div>
         <div>
           <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Min. Tank / Ömür</dt>
           <dd className="text-stone-200 font-medium mt-0.5">
-            {species.minTankLiters} L · {species.lifespan}
+            {species.minTankLiters} L · {species.lifespanYears.join(' – ')} yıl
           </dd>
         </div>
         <div>

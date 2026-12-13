@@ -1,3 +1,6 @@
+import { newLife } from './fish/LifeCycle';
+import { FishContacts } from './fish/FishContacts';
+import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 import { FISH_SPECIES, getEffectiveMaxSizeCm, getSpeciesById } from '../data/fishSpecies';
 import { WaterType } from '../types/aquarium';
@@ -11,6 +14,9 @@ export class FishManager {
   private readonly factory = new FishMeshFactory();
   private readonly entities: FishEntity[] = [];
   private readonly speciesSizesCm: Record<string, number> = {};
+  private readonly contacts = new FishContacts();
+  private readonly frame: FishEntity[] = [];
+  private waterLevel = TANK_DIMENSIONS.waterLevel;
   private nextUid = 1;
 
   private selectedUid: string | null = null;
@@ -18,6 +24,7 @@ export class FishManager {
   private readonly highlightRing: THREE.Mesh;
   private readonly hoverRing: THREE.Mesh;
   private elapsed = 0;
+  private exposureTime = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -68,8 +75,8 @@ export class FishManager {
     const clamped = Number(Math.max(sp.minSizeCm, Math.min(maxAllowed, desiredCm)).toFixed(1));
     this.speciesSizesCm[speciesId] = clamped;
     for (const fish of this.entities) {
-      if (fish.species.id === speciesId) {
-        fish.setSizeCm(clamped);
+      if (fish.species.id === speciesId && fish.life.mature) {
+        fish.setSizeCm(clamped, this.waterLevel);
       }
     }
     return clamped;
@@ -82,12 +89,7 @@ export class FishManager {
         this.speciesSizesCm[sp.id] = maxAllowed;
       }
     }
-    for (const fish of this.entities) {
-      const maxAllowed = getEffectiveMaxSizeCm(fish.species, volumeLiters);
-      if (fish.sizeCm > maxAllowed) {
-        fish.setSizeCm(maxAllowed);
-      }
-    }
+    // Existing individuals keep their biological length. Bounds handle clearance.
   }
 
   public killFish(uid: string): FishEntity | null {
@@ -104,83 +106,168 @@ export class FishManager {
       this.hoverRing.visible = false;
     }
     this.group.remove(removed.rig.root);
+    disposeMeshes(removed.rig.root);
     return removed;
   }
 
   public clearAllFish(): void {
     for (const fish of this.entities) {
+      fish.alive = false;
       this.group.remove(fish.rig.root);
+      disposeMeshes(fish.rig.root);
     }
     this.entities.length = 0;
+    this.exposureTime = 0;
     this.selectedUid = null;
     this.hoveredUid = null;
     this.highlightRing.visible = false;
     this.hoverRing.visible = false;
   }
 
-  public spawnPopulationForWaterType(waterType: WaterType): void {
+  public spawnPopulationForWaterType(waterType: WaterType, volumeLiters: number): void {
     this.clearAllFish();
+    this.enforceTankSizeStunting(volumeLiters);
     for (const species of FISH_SPECIES) {
       if (species.waterType !== waterType) continue;
       for (let i = 0; i < species.defaultCount; i++) {
-        this.addFish(species.id);
+        this.addFish(species.id, volumeLiters);
       }
     }
   }
 
-  public clampAllFishToBounds(): void {
-    const hardW = Math.max(0.4, TANK_DIMENSIONS.width * 0.5 - 0.55);
-    const hardD = Math.max(0.4, TANK_DIMENSIONS.depth * 0.5 - 0.5);
-    const hardMaxY = TANK_DIMENSIONS.waterLevel - 0.28;
+  public setWaterLevel(level: number): void {
+    this.waterLevel = level;
+  }
+
+  public clampAllFishToBounds(solids: readonly THREE.Box3[]): void {
     for (const fish of this.entities) {
-      fish.position.x = Math.max(-hardW, Math.min(hardW, fish.position.x));
-      fish.position.z = Math.max(-hardD, Math.min(hardD, fish.position.z));
-      const minY = getSandHeight(fish.position.x, fish.position.z) + 0.24;
-      fish.position.y = Math.max(minY, Math.min(hardMaxY, fish.position.y));
-      fish.rig.root.position.copy(fish.position);
+      fish.bounds.measure();
+      fish.bounds.constrain(this.waterLevel, solids);
     }
   }
 
-  public addFish(speciesId: string, volumeLiters = 225): FishEntity | null {
+  public snapshot() {
+    return {
+      fish: this.entities.map(f => f.snapshot()), sizes: this.getSpeciesSizesCm(),
+      nextUid: this.nextUid, exposure: this.exposureTime,
+    };
+  }
+
+  public restore(state: ReturnType<FishManager['snapshot']>, volume: number): void {
+    this.clearAllFish();
+    this.nextUid = state.nextUid;
+    this.exposureTime = state.exposure ?? 0;
+    for (const sp of FISH_SPECIES) this.speciesSizesCm[sp.id] = state.sizes[sp.id];
+    for (const saved of state.fish) {
+      const fish = this.addFish(saved.species, volume, saved.uid);
+      fish?.restore(saved, this.waterLevel);
+    }
+  }
+
+  public addFish(speciesId: string, volumeLiters = 225, savedUid?: string): FishEntity | null {
     const species = getSpeciesById(speciesId);
     if (!species) return null;
 
-    const uid = `fish-${this.nextUid++}`;
+    const uid = savedUid ?? `fish-${this.nextUid++}`;
     const maxAllowed = getEffectiveMaxSizeCm(species, volumeLiters);
     const chosenCm = Math.max(
       species.minSizeCm,
       Math.min(maxAllowed, this.speciesSizesCm[speciesId] ?? species.minSizeCm)
     );
-    this.speciesSizesCm[speciesId] = Number(chosenCm.toFixed(1));
+    if (!savedUid) this.speciesSizesCm[speciesId] = Number(chosenCm.toFixed(1));
 
     const rig = this.factory.createFish(species, uid, chosenCm);
 
     const x = (Math.random() - 0.5) * Math.max(0.8, TANK_DIMENSIONS.width - 2.2);
     const z = (Math.random() - 0.5) * Math.max(0.6, TANK_DIMENSIONS.depth - 1.6);
     const sandY = getSandHeight(x, z);
-    let y = Math.min(2.2, TANK_DIMENSIONS.waterLevel - 0.5);
-    if (species.swimZone === 'top') y = Math.max(sandY + 0.6, TANK_DIMENSIONS.waterLevel - 0.8);
+    let y = Math.min(2.2, this.waterLevel - 0.5);
+    if (species.swimZone === 'top') y = Math.max(sandY + 0.6, this.waterLevel - 0.8);
     else if (species.swimZone === 'bottom') y = sandY + 0.35;
-    else y = sandY + (TANK_DIMENSIONS.waterLevel - sandY) * 0.5;
+    else y = sandY + (this.waterLevel - sandY) * 0.5;
 
-    const entity = new FishEntity(uid, species, rig, new THREE.Vector3(x, y, z), chosenCm);
+    const entity = new FishEntity(uid, species, rig, new THREE.Vector3(x, y, z), chosenCm, this.waterLevel);
     this.entities.push(entity);
     this.group.add(rig.root);
     return entity;
   }
 
   public removeOneFishOfSpecies(speciesId: string): boolean {
-    const index = this.entities.findIndex((e) => e.species.id === speciesId);
-    if (index === -1) return false;
-    const [removed] = this.entities.splice(index, 1);
-    if (this.selectedUid === removed.uid) {
-      this.selectedUid = null;
+    const selected = this.getSelectedFish();
+    const fish = selected?.species.id === speciesId ? selected : this.findFirstFishOfSpecies(speciesId);
+    return !!fish && !!this.killFish(fish.uid);
+  }
+
+  /** Relative basal excretion of living fish, scaled to a 10 cm individual. */
+  public getMetabolicLoad(): number {
+    let load = 0;
+    for (const fish of this.entities) {
+      if (fish.alive) load += (fish.sizeCm / 10) ** 1.8 * fish.physiology.metabolicRate;
     }
-    if (this.hoveredUid === removed.uid) {
-      this.hoveredUid = null;
+    return load;
+  }
+
+  public getIndividuals() {
+    return this.entities.map(fish => ({
+      uid: fish.uid, speciesId: fish.species.id, size: fish.sizeCm,
+      selected: fish.uid === this.selectedUid,
+      stage: fish.life.stage, age: fish.life.state.age, female: fish.life.state.female,
+      brood: fish.life.state.brood, sick: fish.life.ill,
+      health: Math.round(fish.physiology.health), stress: Math.round(fish.physiology.stress),
+      hunger: Math.round(fish.hunger), cause: fish.physiology.cause,
+    }));
+  }
+
+  private updatePhysiology(dt: number, ctx: TankBehaviorContext): void {
+    this.exposureTime += dt;
+    if (this.exposureTime + 1e-8 < 0.5) return;
+    const counts = this.getSpeciesCounts();
+    const pressure = this.getMetabolicLoad() * 9 / ctx.water.liters;
+    const elapsed = 0.5;
+    this.exposureTime = Math.max(0, this.exposureTime - elapsed);
+    const frame = this.entities.slice();
+    for (const fish of frame) {
+      const threatened = this.entities.some(other => other.canHunt(fish)
+        && other.position.distanceToSquared(fish.position) < 5.2);
+      fish.physiology.step(elapsed, ctx.water, ctx.lighting, fish.hunger,
+        counts[fish.species.id], pressure, threatened);
+      const maxSize = getEffectiveMaxSizeCm(fish.species, ctx.water.liters);
+      const life = fish.life;
+      const result = life.step(elapsed, fish.physiology, fish.hunger, fish.sizeCm, maxSize);
+      const name = fish.species.name + ' #' + fish.uid.slice(5);
+      if (result.cause) {
+        this.killFish(fish.uid);
+        ctx.onProduceWaste(fish.position, Math.max(0.25, (fish.sizeCm / 6) ** 1.8));
+        ctx.onLifeEvent(name + ' öldü · ' + result.cause);
+        continue;
+      }
+      if (result.growth > 0) fish.setSizeCm(fish.sizeCm + result.growth, this.waterLevel);
+      if (result.illnessChanged) ctx.onLifeEvent(name + (life.ill ? ' hastalandı.' : ' iyileşti.'));
+      if (result.hatch) {
+        if (life.ill || fish.physiology.stress > 45 || pressure > 1.2) {
+          ctx.onLifeEvent(name + ' için yavru gelişimi durdu.');
+          continue;
+        }
+        const child = this.addFish(fish.species.id, ctx.water.liters, 'fish-' + this.nextUid++);
+        if (child) {
+          child.life.state = newLife(fish.species, true);
+          child.position.copy(fish.position);
+          child.setSizeCm(fish.species.minSizeCm * 0.3, this.waterLevel);
+          child.bounds.constrain(this.waterLevel, ctx.obstacleBoxes);
+          ctx.onLifeEvent(name + ' için bir yavru dünyaya geldi.');
+        }
+      }
     }
-    this.group.remove(removed.rig.root);
-    return true;
+    for (const fish of frame) {
+      if (!fish.alive || !fish.life.state.female || !fish.life.canPair
+        || pressure > 0.85 || ctx.water.liters < fish.species.minTankLiters) continue;
+      const mate = frame.find(other => other.alive && other.species === fish.species
+        && !other.life.state.female && other.life.canPair);
+      if (mate) {
+        fish.life.pair(mate.life);
+        ctx.onLifeEvent(fish.species.name + ' çifti üreme dönemine girdi.');
+      }
+    }
   }
 
   public getSpeciesCounts(): Record<string, number> {
@@ -223,20 +310,21 @@ export class FishManager {
   public update(dt: number, camera: THREE.Camera, ctx: TankBehaviorContext): void {
     this.elapsed += dt;
 
-    for (const fish of this.entities) {
-      fish.update(dt, this.entities, ctx);
-    }
-
-    // HARD 3D solid fish-to-fish collision resolution so fish NEVER clip through each other
-    this.resolveFishCollisions(ctx.waterLevel);
+    this.waterLevel = ctx.waterLevel;
+    this.updatePhysiology(dt, ctx);
+    // Predation can remove an earlier element mid-step. Keep the iteration stable.
+    this.frame.push(...this.entities);
+    for (const fish of this.frame) fish.update(dt, this.frame, ctx);
+    this.frame.length = 0;
+    this.contacts.resolve(this.entities, ctx);
 
     // Update billboarded selection & hover rings
     const selected = this.selectedUid ? this.getEntityByUid(this.selectedUid) : undefined;
-    if (selected) {
+    if (selected && camera instanceof THREE.PerspectiveCamera && camera.zoom <= 1) {
       this.highlightRing.visible = true;
       this.highlightRing.position.copy(selected.position);
       this.highlightRing.quaternion.copy(camera.quaternion);
-      const pulse = selected.species.scale * (0.95 + Math.sin(this.elapsed * 4.5) * 0.08);
+      const pulse = selected.rig.root.scale.x * selected.rig.turnDiameter * (1.19 + Math.sin(this.elapsed * 4.5) * 0.035);
       this.highlightRing.scale.setScalar(pulse);
     } else {
       this.highlightRing.visible = false;
@@ -250,69 +338,14 @@ export class FishManager {
       this.hoverRing.visible = true;
       this.hoverRing.position.copy(hovered.position);
       this.hoverRing.quaternion.copy(camera.quaternion);
-      this.hoverRing.scale.setScalar(hovered.species.scale * 0.92);
+      this.hoverRing.scale.setScalar(hovered.rig.root.scale.x * hovered.rig.turnDiameter * 1.2);
     } else {
       this.hoverRing.visible = false;
     }
   }
 
-  private resolveFishCollisions(waterLevel: number): void {
-    const n = this.entities.length;
-    if (n < 2) return;
-
-    const diff = new THREE.Vector3();
-    const hardW = Math.max(0.35, TANK_DIMENSIONS.width * 0.5 - 0.48);
-    const hardD = Math.max(0.35, TANK_DIMENSIONS.depth * 0.5 - 0.42);
-    const hardMaxY = waterLevel - 0.22;
-
-    for (let i = 0; i < n; i++) {
-      const a = this.entities[i];
-      if (!a.alive) continue;
-      const rA = Math.max(0.14, a.rig.root.scale.x * 0.34);
-
-      for (let j = i + 1; j < n; j++) {
-        const b = this.entities[j];
-        if (!b.alive) continue;
-        // Allow active predator-prey catch contact!
-        if (a.canHunt(b) || b.canHunt(a)) continue;
-
-        const rB = Math.max(0.14, b.rig.root.scale.x * 0.34);
-        const minDist = rA + rB;
-        diff.subVectors(a.position, b.position);
-        const distSq = diff.lengthSq();
-
-        if (distSq < minDist * minDist) {
-          const dist = Math.sqrt(distSq);
-          if (dist > 0.0001) {
-            diff.divideScalar(dist);
-          } else {
-            diff.set(1, 0, 0);
-          }
-          const push = (minDist - dist) * 0.52;
-          a.position.addScaledVector(diff, push);
-          b.position.addScaledVector(diff, -push);
-
-          // Deflect inward velocity gently so they glide cleanly past one another
-          const relVel = a.velocity.clone().sub(b.velocity).dot(diff);
-          if (relVel < 0) {
-            a.velocity.addScaledVector(diff, -relVel * 0.45);
-            b.velocity.addScaledVector(diff, relVel * 0.45);
-          }
-
-          // Re-clamp inside tank bounds
-          for (const f of [a, b]) {
-            f.position.x = Math.max(-hardW, Math.min(hardW, f.position.x));
-            f.position.z = Math.max(-hardD, Math.min(hardD, f.position.z));
-            const minY = getSandHeight(f.position.x, f.position.z) + 0.2;
-            f.position.y = Math.max(minY, Math.min(hardMaxY, f.position.y));
-            f.rig.root.position.copy(f.position);
-          }
-        }
-      }
-    }
-  }
-
   public dispose(): void {
+    this.clearAllFish();
     this.factory.dispose();
     this.highlightRing.geometry.dispose();
     (this.highlightRing.material as THREE.Material).dispose();

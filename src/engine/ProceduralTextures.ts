@@ -1,3 +1,4 @@
+import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 
 /**
@@ -47,7 +48,7 @@ export class ProceduralTextures {
    * Builds a studio-lit overhead aquarium environment map so wet fish scales,
    * eyes, glass walls, and water ripples catch realistic soft reflections.
    */
-  public static createAquariumEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+  public static createAquariumEnvironmentMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
     const pmrem = new THREE.PMREMGenerator(renderer);
     pmrem.compileEquirectangularShader();
 
@@ -86,7 +87,8 @@ export class ProceduralTextures {
 
     const rt = pmrem.fromScene(envScene, 0.04);
     pmrem.dispose();
-    return rt.texture;
+    disposeMeshes(envScene);
+    return rt;
   }
 
   private createFishScaleBump(): THREE.CanvasTexture {

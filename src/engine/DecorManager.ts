@@ -1,3 +1,4 @@
+import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 import { getDecorById } from '../data/decorCatalog';
 import { PlacedDecorData } from '../types/aquarium';
@@ -66,6 +67,9 @@ export class DecorManager {
     obj.position.set(data.x, y0, data.z);
     obj.rotation.set(0, data.rotationY, 0);
     obj.scale.setScalar(data.scale);
+    if (getDecorById(data.catalogId)?.category === 'plant') {
+      for (const child of obj.children) if (child instanceof THREE.Group) child.scale.y = 1;
+    }
     obj.updateMatrixWorld(true);
 
     const box = new THREE.Box3().setFromObject(obj);
@@ -136,7 +140,7 @@ export class DecorManager {
     const entry = this.items.get(uid);
     if (!entry) return false;
     this.group.remove(entry.asset.group);
-    this.disposeObject(entry.asset.group);
+    disposeMeshes(entry.asset.group);
     this.items.delete(uid);
     if (this.selectedUid === uid) {
       this.selectedUid = null;
@@ -260,6 +264,15 @@ export class DecorManager {
     }));
   }
 
+  /** Approximate leaf area scales with the square of the placed plant size. */
+  public getPlantArea(): number {
+    let area = 0;
+    for (const { data } of this.items.values()) {
+      if (getDecorById(data.catalogId)?.category === 'plant') area += data.scale ** 2;
+    }
+    return area;
+  }
+
   public getPlacedCount(): number {
     return this.items.size;
   }
@@ -326,6 +339,7 @@ export class DecorManager {
 
     const built = this.factory.createDecor(catalogId);
     this.ghostGroup = built.group;
+    this.ghostValid = true;
     this.setGhostTint(true);
     this.ghostGroup.visible = false;
     this.scene.add(this.ghostGroup);
@@ -334,7 +348,7 @@ export class DecorManager {
   public cancelPlacement(): void {
     if (this.ghostGroup) {
       this.scene.remove(this.ghostGroup);
-      this.disposeObject(this.ghostGroup);
+      disposeMeshes(this.ghostGroup);
       this.ghostGroup = null;
     }
     this.ghostCatalogId = null;
@@ -398,8 +412,12 @@ export class DecorManager {
   private setGhostTint(valid: boolean): void {
     if (!this.ghostGroup) return;
     const tint = new THREE.Color(valid ? 0x34d399 : 0xfb7185);
+    const previous = new Set<THREE.Material>();
     this.ghostGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
+        for (const material of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+          previous.add(material);
+        }
         const mat = new THREE.MeshStandardMaterial({
           color: tint,
           emissive: tint,
@@ -413,6 +431,7 @@ export class DecorManager {
         obj.castShadow = false;
       }
     });
+    for (const material of previous) material.dispose();
   }
 
   public confirmPlacement(): PlacedDecorData | null {
@@ -445,8 +464,8 @@ export class DecorManager {
     return result;
   }
 
-  public getBubbleEmitterPositions(): THREE.Vector3[] {
-    const emitters: THREE.Vector3[] = [];
+  public getBubbleEmitters() {
+    const emitters: { position: THREE.Vector3; intermittent: boolean }[] = [];
     for (const entry of this.items.values()) {
       if (entry.asset.bubbleOffset) {
         const worldPos = entry.asset.bubbleOffset
@@ -454,7 +473,7 @@ export class DecorManager {
           .multiplyScalar(entry.data.scale)
           .applyAxisAngle(new THREE.Vector3(0, 1, 0), entry.data.rotationY)
           .add(entry.asset.group.position);
-        emitters.push(worldPos);
+        emitters.push({ position: worldPos, intermittent: entry.data.catalogId === 'treasure-chest' });
       }
     }
     return emitters;
@@ -485,14 +504,17 @@ export class DecorManager {
     return res;
   }
 
-  public update(dt: number): void {
+  public update(dt: number, growth: number, flow: number): void {
     this.elapsed += dt;
 
     for (const entry of this.items.values()) {
+      const plant = getDecorById(entry.data.catalogId)?.category === 'plant';
       for (const part of entry.asset.swayParts) {
+        // Leave space for mature blades within the original fitted footprint.
+        if (plant) part.scale.y = 0.74 + 0.26 * growth;
         const baseRotX = (part.userData.baseRotX as number) ?? 0;
         const phase = (part.userData.swayPhase as number) ?? 0;
-        part.rotation.x = baseRotX + Math.sin(this.elapsed * 1.65 + phase) * 0.085;
+        part.rotation.x = baseRotX + Math.sin(this.elapsed * 1.65 + phase) * (0.028 + 0.057 * flow);
       }
     }
 
@@ -500,19 +522,6 @@ export class DecorManager {
       const mat = this.selectionRing.material as THREE.MeshBasicMaterial;
       mat.opacity = 0.55 + Math.sin(this.elapsed * 4.0) * 0.2;
     }
-  }
-
-  private disposeObject(root: THREE.Object3D): void {
-    root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
   }
 
   public dispose(): void {

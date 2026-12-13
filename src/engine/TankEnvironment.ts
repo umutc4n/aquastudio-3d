@@ -1,6 +1,10 @@
+import { GlassFilmView } from './ecology/GlassFilmView';
+import type { GlassBiofilm } from './ecology/GlassBiofilm';
+import type { ScraperPose } from './ecology/GlassScraper';
+import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 import { LightingPreset, WaterType } from '../types/aquarium';
-import { getSandHeight, LIGHTING_PRESETS, TANK_DIMENSIONS } from './constants';
+import { getSandHeight, LIGHTING_PRESETS, SAND_GRID, TANK_DIMENSIONS, WATER_WAVES } from './constants';
 import { ProceduralTextures } from './ProceduralTextures';
 
 export class TankEnvironment {
@@ -22,8 +26,7 @@ export class TankEnvironment {
   // Internal equipment & water renewal animation state
   private filterLedMat!: THREE.MeshBasicMaterial;
   private heaterCoilMat!: THREE.MeshStandardMaterial;
-  private algaeMat!: THREE.MeshBasicMaterial;
-  private algaeTexture!: THREE.CanvasTexture;
+  private filmView!: GlassFilmView;
   private scraperGroup!: THREE.Group;
   private filterGroup!: THREE.Group;
   private heaterGroup!: THREE.Group;
@@ -32,8 +35,6 @@ export class TankEnvironment {
   private baseFogHex = 0x102530;
   private baseFogDensity = 0.022;
   private waterQuality = 100; // 0..100
-  private algaePct = 0; // 0..100
-  private currentPreset: LightingPreset = 'day';
   private waterType: WaterType = 'saltwater';
   private filterRunning = true;
   private heaterActive = true;
@@ -69,7 +70,6 @@ export class TankEnvironment {
     this.buildGodRays();
     this.setFilterRunning(this.filterRunning);
     this.setHeaterActive(this.heaterActive);
-    this.setAlgaeLevel(this.algaePct);
     this.updateShadowBounds();
   }
 
@@ -87,33 +87,12 @@ export class TankEnvironment {
   /**
    * Rebuilds the entire 3D aquarium structure cleanly when dimensions or water type change.
    */
-  public rebuildTank(waterType?: WaterType): void {
-    if (waterType) {
-      this.waterType = waterType;
-    }
+  public rebuildTank(waterType: WaterType, lighting: LightingPreset): void {
+    this.waterType = waterType;
 
-    // Dispose existing meshes inside group
-    while (this.group.children.length > 0) {
-      const child = this.group.children[0];
-      this.group.remove(child);
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
-    }
-    this.causticTexture?.dispose();
-    this.causticTexture2?.dispose();
-    this.backGlassTexture?.dispose();
-    this.algaeTexture?.dispose();
-
+    this.releaseTank();
     this.buildAllTankMeshes();
-    this.applyLighting(this.currentPreset);
+    this.applyLighting(lighting);
   }
 
   private buildLights(): void {
@@ -207,14 +186,14 @@ export class TankEnvironment {
 
   private buildSubstrate(): void {
     const { width, depth } = TANK_DIMENSIONS;
-    const innerW = width - 0.08;
-    const innerD = depth - 0.08;
+    const innerW = width - 2 * SAND_GRID.inset;
+    const innerD = depth - 2 * SAND_GRID.inset;
     const pbr = ProceduralTextures.get();
 
     // SINGLE SOLID WATER-TIGHT 3D SAND VOLUME:
     // Top face vertices are sculpted to getSandHeight(x, z), while bottom face stays flat at y = 0.
     // This seals all 4 glass-facing sand cross-sections seamlessly with ZERO hollow gaps!
-    const geo = new THREE.BoxGeometry(innerW, 1, innerD, 72, 1, 36);
+    const geo = new THREE.BoxGeometry(innerW, 1, innerD, SAND_GRID.columns, 1, SAND_GRID.rows);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
@@ -641,49 +620,8 @@ export class TankEnvironment {
     this.group.add(heaterGroup);
   }
 
-  /**
-   * Builds subtle organic green algae film on the front glass + 3D magnetic algae scraper.
-   */
   private buildGlassAlgaeAndScraper(): void {
-    const { width, height, depth } = TANK_DIMENSIONS;
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, 512, 256);
-
-    // Organic mottled green algae spots denser near glass edges and bottom
-    for (let i = 0; i < 420; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 256;
-      const edgeWeight =
-        Math.max(0, 1 - Math.min(x, 512 - x) / 140) + Math.max(0, (y - 120) / 150);
-      if (Math.random() > 0.28 + edgeWeight * 0.6) continue;
-      const r = 6 + Math.random() * 22;
-      const g = ctx.createRadialGradient(x, y, 1, x, y, r);
-      g.addColorStop(0, 'rgba(65, 110, 52, 0.55)');
-      g.addColorStop(1, 'rgba(65, 110, 52, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    this.algaeTexture = new THREE.CanvasTexture(canvas);
-    this.algaeTexture.colorSpace = THREE.SRGBColorSpace;
-    this.algaeMat = new THREE.MeshBasicMaterial({
-      map: this.algaeTexture,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-
-    const algaePane = new THREE.Mesh(
-      new THREE.PlaneGeometry(width - 0.1, height - 0.15),
-      this.algaeMat
-    );
-    algaePane.position.set(0, height * 0.5, depth * 0.5 - 0.025);
-    this.group.add(algaePane);
+    this.filmView = new GlassFilmView(this.group);
 
     // 3D Magnetic Glass Algae Scraper (internal scrubbing pad + external handle gripping front glass)
     this.scraperGroup = new THREE.Group();
@@ -699,7 +637,6 @@ export class TankEnvironment {
     gripBar.position.set(0, 0, 0.14);
 
     this.scraperGroup.add(innerPad, outerHandle, gripBar);
-    this.scraperGroup.position.set(0, height * 0.5, depth * 0.5);
     this.group.add(this.scraperGroup);
   }
 
@@ -710,22 +647,16 @@ export class TankEnvironment {
     }
   }
 
-  public setAlgaeLevel(pct: number): void {
-    this.algaePct = Math.max(0, Math.min(100, pct));
-    if (this.algaeMat) {
-      this.algaeMat.opacity = (this.algaePct / 100) * 0.72;
-    }
+  public drawFilm(film: GlassBiofilm): void {
+    this.filmView.draw(film);
   }
 
-  public setScraperProgress(active: boolean, progress = 0): void {
-    if (!this.scraperGroup) return;
-    this.scraperGroup.visible = active;
-    if (active) {
-      const halfW = TANK_DIMENSIONS.width * 0.5 - 0.5;
-      const x = THREE.MathUtils.lerp(-halfW, halfW, progress);
-      const y = TANK_DIMENSIONS.height * 0.48 + Math.sin(progress * Math.PI * 5) * (TANK_DIMENSIONS.height * 0.28);
-      this.scraperGroup.position.set(x, y, TANK_DIMENSIONS.depth * 0.5);
-    }
+  public setScraperPose(pose?: ScraperPose): void {
+    this.scraperGroup.visible = !!pose;
+    if (!pose) return;
+    this.scraperGroup.rotation.y = pose.wall === 'front' ? 0 : pose.wall === 'left' ? -Math.PI / 2 : Math.PI / 2;
+    this.scraperGroup.position.set(pose.x, pose.y, pose.z);
+    this.scraperGroup.scale.set(pose.width / 0.46, pose.height / 0.24, 1);
   }
 
   /**
@@ -871,7 +802,6 @@ export class TankEnvironment {
   }
 
   public applyLighting(preset: LightingPreset): void {
-    this.currentPreset = preset;
     const cfg = LIGHTING_PRESETS[preset];
 
     this.scene.background = new THREE.Color(cfg.backgroundHex);
@@ -924,9 +854,9 @@ export class TankEnvironment {
       const bx = this.waterBasePositions[i * 3];
       const bz = this.waterBasePositions[i * 3 + 2];
       const wave =
-        Math.sin(bx * 1.35 + this.elapsed * 2.1) * 0.032 +
-        Math.cos(bz * 1.9 + this.elapsed * 1.7) * 0.025 +
-        Math.sin((bx + bz) * 2.4 - this.elapsed * 2.6) * 0.015;
+        Math.sin(bx * 1.35 + this.elapsed * 2.1) * WATER_WAVES.x +
+        Math.cos(bz * 1.9 + this.elapsed * 1.7) * WATER_WAVES.z +
+        Math.sin((bx + bz) * 2.4 - this.elapsed * 2.6) * WATER_WAVES.diagonal;
       pos.setY(i, wave);
     }
     pos.needsUpdate = true;
@@ -948,21 +878,18 @@ export class TankEnvironment {
     }
   }
 
-  public dispose(): void {
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
+  private releaseTank(): void {
+    disposeMeshes(this.group);
+    this.group.clear();
     this.causticTexture.dispose();
     this.causticTexture2.dispose();
     this.backGlassTexture.dispose();
-    this.algaeTexture?.dispose();
+    this.filmView.dispose();
+  }
+
+  public dispose(): void {
+    this.releaseTank();
+    this.keyLight.shadow.dispose();
     this.scene.remove(this.group);
     this.scene.remove(this.ambientLight, this.keyLight, this.fillLight, this.rimLight);
   }

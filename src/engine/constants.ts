@@ -14,6 +14,10 @@ export const TANK_DIMENSIONS = {
   marginZ: 0.52,
 };
 
+// Shared by the rendered substrate and the collision height field.
+export const SAND_GRID = { columns: 72, rows: 36, inset: 0.04 } as const;
+export const WATER_WAVES = { x: 0.032, z: 0.025, diagonal: 0.015 } as const;
+
 export const DEFAULT_TANK_SIZE_CM: TankSizeCm = {
   widthCm: 100,
   heightCm: 50,
@@ -31,10 +35,19 @@ export function computeVolumeLiters(size: TankSizeCm): number {
   return Math.round((size.widthCm * size.heightCm * size.depthCm) / 1000);
 }
 
+export function normalizeTankSize(size: TankSizeCm): TankSizeCm {
+  return {
+    widthCm: Math.max(60, Math.min(180, Math.round(size.widthCm))),
+    heightCm: Math.max(35, Math.min(70, Math.round(size.heightCm))),
+    depthCm: Math.max(30, Math.min(65, Math.round(size.depthCm))),
+  };
+}
+
 export function setTankDimensionsFromCm(size: TankSizeCm): void {
-  const w = Math.max(60, Math.min(180, size.widthCm)) / 10;
-  const h = Math.max(35, Math.min(70, size.heightCm)) / 10;
-  const d = Math.max(30, Math.min(65, size.depthCm)) / 10;
+  const bounds = normalizeTankSize(size);
+  const w = bounds.widthCm / 10;
+  const h = bounds.heightCm / 10;
+  const d = bounds.depthCm / 10;
   TANK_DIMENSIONS.width = w;
   TANK_DIMENSIONS.height = h;
   TANK_DIMENSIONS.depth = d;

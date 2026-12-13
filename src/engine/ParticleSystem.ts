@@ -18,15 +18,16 @@ export interface FoodPellet {
   position: THREE.Vector3;
   sinkSpeed: number;
   eaten: boolean;
+  mass: number;
+  settled: boolean;
 }
 
 export interface WasteParticle {
   mesh: THREE.Mesh;
   position: THREE.Vector3;
   sinkSpeed: number;
-  age: number;
+  mass: number;
   settled: boolean;
-  cleaned?: boolean;
 }
 
 interface FilterJetBubble {
@@ -41,7 +42,7 @@ export class ParticleSystem {
   private readonly scene: THREE.Scene;
 
   private bubbles: BubbleParticle[] = [];
-  private bubbleEmitters: THREE.Vector3[] = [];
+  private bubbleEmitters: { position: THREE.Vector3; intermittent: boolean }[] = [];
   private bubbleGeo: THREE.SphereGeometry;
   private bubbleMat: THREE.MeshPhysicalMaterial;
 
@@ -54,6 +55,7 @@ export class ParticleSystem {
   private nextFoodId = 1;
 
   // Biological fish waste (defecation) particles
+  private overflowMass = 0;
   private wasteParticles: WasteParticle[] = [];
   private wasteGeo: THREE.CapsuleGeometry;
   private wasteMat: THREE.MeshStandardMaterial;
@@ -62,6 +64,8 @@ export class ParticleSystem {
   private filterJetBubbles: FilterJetBubble[] = [];
   private filterOutflowPos = new THREE.Vector3(4.1, 3.75, -1.9);
   private filterRunning = true;
+  private flow = 1;
+  public setFlow(flow: number): void { this.flow = flow; }
   private waterLevel: number = TANK_DIMENSIONS.waterLevel;
   private elapsed = 0;
 
@@ -125,11 +129,14 @@ export class ParticleSystem {
     }
   }
 
-  public spawnFishWaste(worldPos: THREE.Vector3): void {
+  public spawnFishWaste(worldPos: THREE.Vector3, mass: number): void {
     const maxWaste = 45;
     if (this.wasteParticles.length >= maxWaste) {
       const oldest = this.wasteParticles.shift();
-      if (oldest) this.group.remove(oldest.mesh);
+      if (oldest) {
+        this.overflowMass += oldest.mass;
+        this.group.remove(oldest.mesh);
+      }
     }
 
     const mesh = new THREE.Mesh(this.wasteGeo, this.wasteMat);
@@ -142,44 +149,121 @@ export class ParticleSystem {
       mesh,
       position: mesh.position,
       sinkSpeed: 0.16 + Math.random() * 0.08,
-      age: 0,
+      mass,
       settled: false,
     });
+  }
+
+  public snapshot() {
+    const data = (item: FoodPellet | WasteParticle) => ({
+      position: item.position.toArray(), scale: item.mesh.scale.toArray(),
+      speed: item.sinkSpeed, mass: item.mass, settled: item.settled,
+    });
+    return {
+      food: this.getActiveFood().map(data), waste: this.wasteParticles.map(data),
+      overflow: this.overflowMass,
+    };
+  }
+
+  public restore(state: ReturnType<ParticleSystem['snapshot']>): void {
+    this.removeDebris(true);
+    this.overflowMass = state.overflow;
+    this.dropFood(state.food.length);
+    for (const w of state.waste) this.spawnFishWaste(new THREE.Vector3(), w.mass);
+    const apply = (item: FoodPellet | WasteParticle, data: typeof state.food[number]) => {
+      item.position.fromArray(data.position);
+      item.mesh.scale.fromArray(data.scale);
+      item.sinkSpeed = data.speed;
+      item.settled = data.settled;
+      item.mass = data.mass;
+    };
+    state.food.forEach((d, i) => apply(this.foodPellets[i], d));
+    state.waste.forEach((d, i) => apply(this.wasteParticles[i], d));
+    this.fitDebrisToTank();
   }
 
   public getWasteCount(): number {
     return this.wasteParticles.length;
   }
 
-  public getSettledWaste(): WasteParticle[] {
-    return this.wasteParticles.filter((w) => w.settled && !w.cleaned);
+  public getFoodCount(): number {
+    return this.foodPellets.reduce((count, pellet) => count + Number(!pellet.eaten), 0);
   }
 
-  public consumeWaste(waste: WasteParticle): boolean {
-    if (waste.cleaned) return false;
-    waste.cleaned = true;
-    const idx = this.wasteParticles.indexOf(waste);
-    if (idx !== -1) {
-      this.wasteParticles.splice(idx, 1);
+  /** Transfer only material that has actually broken down. */
+  public releaseDetritus(dt: number): number {
+    let released = this.overflowMass;
+    this.overflowMass = 0;
+    const decay = (list: (FoodPellet | WasteParticle)[], rate: number) => {
+      const fraction = -Math.expm1(-rate * dt);
+      for (let i = list.length - 1; i >= 0; i--) {
+        const item = list[i];
+        if ('eaten' in item && (item.eaten || !item.settled)) continue;
+        const lost = item.mass * fraction;
+        item.mass -= lost;
+        released += lost;
+        if (item.mass < 0.02) {
+          released += item.mass;
+          this.group.remove(item.mesh);
+          list.splice(i, 1);
+        } else {
+          item.mesh.scale.multiplyScalar(Math.cbrt(1 - fraction));
+        }
+      }
+    };
+    decay(this.foodPellets, 0.018);
+    decay(this.wasteParticles, 0.012);
+    return released;
+  }
+
+  /** Siphon the substrate. A new tank also discards floating material. */
+  public removeDebris(all = false): void {
+    for (const list of [this.foodPellets, this.wasteParticles]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (!all && !list[i].settled) continue;
+        this.group.remove(list[i].mesh);
+        list.splice(i, 1);
+      }
     }
-    this.group.remove(waste.mesh);
-    return true;
+    if (all) this.overflowMass = 0;
   }
 
-  /**
-   * Vacuums away accumulated waste from the sand during a water change.
-   */
-  public clearWaste(fraction = 1): void {
-    const toRemove = Math.ceil(this.wasteParticles.length * fraction);
-    for (let i = 0; i < toRemove; i++) {
-      const w = this.wasteParticles.shift();
-      if (w) this.group.remove(w.mesh);
+  public fitDebrisToTank(): void {
+    const { width, depth } = TANK_DIMENSIONS;
+    for (const item of [...this.foodPellets, ...this.wasteParticles]) {
+      const p = item.position;
+      p.x = THREE.MathUtils.clamp(p.x, -width / 2 + 0.1, width / 2 - 0.1);
+      p.z = THREE.MathUtils.clamp(p.z, -depth / 2 + 0.1, depth / 2 - 0.1);
+      const floor = getSandHeight(p.x, p.z) + ('eaten' in item ? 0.05 : 0.02);
+      p.y = item.settled ? floor : THREE.MathUtils.clamp(p.y, floor, this.waterLevel - 0.05);
     }
   }
 
-  public setBubbleEmitters(positions: THREE.Vector3[]): void {
-    // ZERO phantom bubbles: only emit air-column bubbles from real placed air diffusers / chests!
-    this.bubbleEmitters = positions.map((p) => p.clone());
+  public setBubbleEmitters(emitters: typeof this.bubbleEmitters): void {
+    this.bubbleEmitters = emitters;
+    for (const b of this.bubbles) {
+      b.mesh.visible = false;
+      if (!emitters.length) continue;
+      const source = emitters[b.emitterIndex % emitters.length];
+      if (!source) continue;
+      b.x = source.position.x;
+      b.z = source.position.z;
+      b.y = source.intermittent ? this.waterLevel :
+        source.position.y + (this.waterLevel - source.position.y) * (b.emitterIndex / this.bubbles.length);
+    }
+  }
+
+  /** Gas exchange and audio use the same duty cycle as the visible source. */
+  public get aeration(): number {
+    let active = 0;
+    for (const source of this.bubbleEmitters) {
+      if (this.isEmitting(source)) active++;
+    }
+    return active;
+  }
+
+  private isEmitting(source: typeof this.bubbleEmitters[number]): boolean {
+    return source.position.y < this.waterLevel - 0.1 && (!source.intermittent || this.elapsed % 6 < 1.5);
   }
 
   private initBubbles(count: number): void {
@@ -207,16 +291,8 @@ export class ParticleSystem {
 
   private initPlankton(count: number): void {
     const positions = new Float32Array(count * 3);
-    const halfW = TANK_DIMENSIONS.width * 0.46;
-    const halfD = TANK_DIMENSIONS.depth * 0.44;
-
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 2 * halfW;
-      positions[i * 3 + 1] = 0.6 + Math.random() * (TANK_DIMENSIONS.waterLevel - 0.9);
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 2 * halfD;
-    }
-
-    this.planktonBasePositions = new Float32Array(positions);
+    // Normalised coordinates survive tank resizing and the drain/refill cycle.
+    this.planktonBasePositions = Float32Array.from(positions, () => Math.random());
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
 
@@ -230,17 +306,18 @@ export class ParticleSystem {
     });
 
     this.planktonPoints = new THREE.Points(geo, mat);
+    this.planktonPoints.frustumCulled = false;
     this.group.add(this.planktonPoints);
   }
 
-  public dropFood(count = 16): void {
+  public dropFood(count = 16): number {
     const maxFood = 40;
     const toSpawn = Math.min(count, maxFood - this.foodPellets.length);
     for (let i = 0; i < toSpawn; i++) {
       const mesh = new THREE.Mesh(this.foodGeo, this.foodMat);
       const x = (Math.random() - 0.5) * 4.6;
       const z = (Math.random() - 0.5) * 2.1;
-      const y = TANK_DIMENSIONS.waterLevel - 0.08 - Math.random() * 0.25;
+      const y = this.waterLevel - 0.08 - Math.random() * 0.25;
       mesh.position.set(x, y, z);
       mesh.scale.set(1.2, 0.65, 1.0);
       this.group.add(mesh);
@@ -251,8 +328,11 @@ export class ParticleSystem {
         position: mesh.position,
         sinkSpeed: 0.14 + Math.random() * 0.14,
         eaten: false,
+        mass: 1,
+        settled: false,
       });
     }
+    return toSpawn;
   }
 
   public getActiveFood(): FoodPellet[] {
@@ -282,7 +362,13 @@ export class ParticleSystem {
       const wobbleZ = Math.cos(this.elapsed * 2.8 + b.wobblePhase) * b.wobbleAmp;
 
       if (b.y >= this.waterLevel - 0.05 || b.y < 0.25) {
-        const emitter = this.bubbleEmitters[i % emitterCount];
+        const source = this.bubbleEmitters[i % emitterCount];
+        if (!this.isEmitting(source) || (source.intermittent && Math.floor(i / emitterCount) % 3 !== 0)) {
+          b.mesh.visible = false;
+          b.y = this.waterLevel;
+          continue;
+        }
+        const emitter = source.position;
         b.x = emitter.x + (Math.random() - 0.5) * 0.26;
         b.y = emitter.y + Math.random() * 0.12;
         b.z = emitter.z + (Math.random() - 0.5) * 0.26;
@@ -294,7 +380,7 @@ export class ParticleSystem {
     // Update internal filter motor outflow micro-bubble stream
     for (let i = 0; i < this.filterJetBubbles.length; i++) {
       const jb = this.filterJetBubbles[i];
-      if (!this.filterRunning) {
+      if (!this.filterRunning || i >= this.filterJetBubbles.length * this.flow) {
         jb.mesh.visible = false;
         continue;
       }
@@ -324,33 +410,28 @@ export class ParticleSystem {
     // Update biological fish waste particles (slowly sink & settle on the sand)
     for (let i = this.wasteParticles.length - 1; i >= 0; i--) {
       const w = this.wasteParticles[i];
-      w.age += dt;
+      w.position.y = Math.min(w.position.y, this.waterLevel - 0.05);
       const floorY = getSandHeight(w.position.x, w.position.z) + 0.02;
       if (w.position.y > floorY) {
         w.position.y = Math.max(floorY, w.position.y - w.sinkSpeed * dt);
         // Subtle drift from filter current
         if (this.filterRunning) {
-          w.position.x -= 0.06 * dt;
+          w.position.x = Math.max(-TANK_DIMENSIONS.width / 2 + 0.1, w.position.x - 0.06 * dt * this.flow);
         }
         w.mesh.rotation.z += dt * 0.7;
       } else {
+        w.position.y = floorY;
         w.settled = true;
         w.mesh.rotation.x = Math.PI / 2;
-      }
-
-      // Natural slow biological breakdown when filter is running
-      if (this.filterRunning && w.age > 55) {
-        this.group.remove(w.mesh);
-        this.wasteParticles.splice(i, 1);
       }
     }
 
     // Drift suspended micro-plankton
     const pAttr = this.planktonPoints.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pAttr.count; i++) {
-      const bx = this.planktonBasePositions[i * 3];
-      const by = this.planktonBasePositions[i * 3 + 1];
-      const bz = this.planktonBasePositions[i * 3 + 2];
+      const bx = (this.planktonBasePositions[i * 3] - 0.5) * TANK_DIMENSIONS.width * 0.9;
+      const by = 0.8 + this.planktonBasePositions[i * 3 + 1] * (this.waterLevel - 1.05);
+      const bz = (this.planktonBasePositions[i * 3 + 2] - 0.5) * TANK_DIMENSIONS.depth * 0.84;
       pAttr.setXYZ(
         i,
         bx + Math.sin(this.elapsed * 0.35 + i) * 0.16,
@@ -368,10 +449,15 @@ export class ParticleSystem {
         continue;
       }
       const floorY = getSandHeight(f.position.x, f.position.z) + 0.05;
+      f.position.y = Math.min(f.position.y, this.waterLevel - 0.05);
       if (f.position.y > floorY) {
         f.position.y -= f.sinkSpeed * dt;
         f.position.x += Math.sin(this.elapsed * 2 + f.id) * 0.04 * dt;
         f.mesh.rotation.y += dt * 1.4;
+      }
+      if (f.position.y <= floorY) {
+        f.position.y = floorY;
+        f.settled = true;
       }
     }
   }

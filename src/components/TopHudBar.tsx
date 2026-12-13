@@ -1,3 +1,4 @@
+import { SPEEDS, type Speed } from '../engine/SimulationClock';
 import React from 'react';
 import {
   Camera,
@@ -7,6 +8,8 @@ import {
   Fish,
   Moon,
   Palette,
+  Pause,
+  Play,
   RotateCcw,
   Sliders,
   Sun,
@@ -21,6 +24,9 @@ interface TopHudBarProps {
   mode: AppMode;
   stats: TankStats;
   onModeChange: (mode: AppMode) => void;
+  onPause: () => void;
+  onSpeed: (speed: Speed) => void;
+  onAutoLight: () => void;
   onLightingChange: (preset: LightingPreset) => void;
   onFeedFish: () => void;
   onToggleFilter: () => void;
@@ -45,6 +51,9 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
   stats,
   onModeChange,
   onLightingChange,
+  onPause,
+  onSpeed,
+  onAutoLight,
   onFeedFish,
   onToggleFilter,
   onWaterChange,
@@ -64,7 +73,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
         : 'text-rose-300';
 
   return (
-    <header className="fixed top-3.5 left-3.5 right-3.5 z-30 pointer-events-none flex items-center justify-between gap-2 flex-nowrap">
+    <header className="fixed top-3.5 left-3.5 right-3.5 z-30 pointer-events-none flex items-center justify-between gap-2 flex-nowrap max-lg:overflow-x-auto max-lg:pointer-events-auto">
       {/* Minimal Architectural Title + Subtle Metrics */}
       <div className="pointer-events-auto flex items-center gap-2.5 px-3 py-2 rounded-xl border border-white/[0.08] bg-[#121417]/86 backdrop-blur-md shadow-lg shrink-0">
         <div className="flex items-baseline gap-1.5">
@@ -74,7 +83,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           <span className="hidden xl:inline text-[11px] text-zinc-500">3D</span>
         </div>
 
-        <div className="hidden md:flex items-center gap-2.5 pl-2.5 border-l border-white/[0.08] text-[11px] text-zinc-400">
+        <div className="hidden xl:flex items-center gap-2.5 pl-2.5 border-l border-white/[0.08] text-[11px] text-zinc-400">
           <span
             className="px-1.5 py-0.5 rounded bg-white/[0.07] text-stone-200 font-medium"
             title="Aktif su tipi"
@@ -88,7 +97,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             <Fish className="w-3 h-3 text-zinc-400" />
             <span className="text-stone-200 font-medium tabular-nums">{stats.totalFish}</span>
           </span>
-          <span className="inline-flex items-center gap-1" title="Su temizliği">
+          <span className="inline-flex items-center gap-1" title="Su berraklığı">
             <Droplets className="w-3 h-3 text-zinc-400" />
             <span className={`font-medium tabular-nums ${qualityTone}`}>
               %{stats.waterQualityPct}
@@ -130,6 +139,20 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
         </button>
       </nav>
 
+      <div aria-label="Simülasyon saati" role="group"
+        className="pointer-events-auto flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#121417]/90 px-2 py-1.5 text-[11px] text-zinc-200">
+        <span className="hidden lg:inline tabular-nums px-1">{stats.time}</span>
+        <button type="button" aria-label={stats.paused ? 'Devam et' : 'Duraklat'}
+          title={stats.paused ? 'Devam et' : 'Duraklat'} onClick={onPause}
+          className="rounded-md p-1.5 bg-white/10 hover:bg-white/20 motion-safe:transition-colors focus-visible:outline-cyan-200">
+          {stats.paused ? <Play className="size-3.5 text-amber-200" /> : <Pause className="size-3.5" />}
+        </button>
+        <select aria-label="Simülasyon hızı" className="rounded-md bg-zinc-800 py-1 pl-1 focus-visible:outline-cyan-200"
+          value={stats.speed} onChange={e => onSpeed(Number(e.target.value) as Speed)}>
+          {SPEEDS.map(rate => <option value={rate} key={rate}>{rate}×</option>)}
+        </select>
+      </div>
+
       {/* Care, Filter Motor, Water Renewal & Lighting Controls */}
       <div className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-xl border border-white/[0.08] bg-[#121417]/86 backdrop-blur-md shadow-lg shrink-0">
         <button
@@ -157,7 +180,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           }`}
         >
           <Fan className={`w-3.5 h-3.5 ${stats.filterRunning ? 'text-emerald-400 animate-spin' : 'text-zinc-500'}`} style={{ animationDuration: '3s' }} />
-          <span className="hidden lg:inline">Motor</span>
+          <span className="hidden xl:inline">Motor</span>
         </button>
 
         <button
@@ -172,7 +195,7 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           }`}
         >
           <Droplets className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">
+          <span className="hidden xl:inline">
             {stats.waterChanging ? 'Yenileniyor...' : 'Su Yenile'}
           </span>
         </button>
@@ -182,12 +205,17 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
           aria-label="Aydınlatma modu"
           className="hidden sm:flex items-center bg-black/30 rounded-lg p-0.5 border border-white/[0.06]"
         >
+          <button type="button" aria-label="Otomatik gün döngüsü" title="Otomatik gün döngüsü"
+            aria-pressed={stats.automatic} onClick={onAutoLight}
+            className="px-1.5 py-1 rounded-md text-[10px] text-zinc-400 aria-pressed:bg-cyan-300/15 aria-pressed:text-cyan-100 motion-safe:transition-colors hover:bg-white/10">
+            Oto
+          </button>
           {LIGHTING_OPTIONS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               onClick={() => onLightingChange(opt.id)}
-              aria-pressed={stats.lighting === opt.id}
+              aria-pressed={!stats.automatic && stats.lighting === opt.id}
               title={opt.label}
               aria-label={opt.label}
               className={`flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-stone-300 ${
