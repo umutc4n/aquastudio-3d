@@ -73,7 +73,7 @@ export class PufferBody {
   private static readonly holdUntil = 3.1;
   private static readonly relaxUntil = 5.1;
   private static readonly readyAfter = 8;
-  private elapsed = 0;
+  private elapsed = PufferBody.readyAfter;
   private amount = -1;
 
   constructor(

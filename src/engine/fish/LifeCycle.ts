@@ -1,12 +1,13 @@
-import type { FishSpecies } from '../../types/aquarium';
+import type { FishSexChoice, FishSpecies } from '../../types/aquarium';
 import { DAY_SECONDS } from '../SimulationClock';
 import type { FishPhysiology } from './FishPhysiology';
 
-export function newLife(species: FishSpecies, juvenile: boolean) {
+export function newLife(species: FishSpecies, juvenile: boolean, sex: FishSexChoice = 'random') {
   const [low, high] = species.lifespanYears;
   const lifetime = (low + Math.random() * (high - low)) * 365;
   return {
-    age: juvenile ? 0 : lifetime * 0.16, lifetime, female: Math.random() < 0.5,
+    age: juvenile ? 0 : lifetime * 0.16, lifetime,
+    female: juvenile || sex === 'random' ? Math.random() < 0.5 : sex === 'female',
     illness: 0, brood: 0, cooldown: 0, nutrition: 0, readiness: 0,
   };
 }
@@ -17,8 +18,8 @@ export type LifeState = ReturnType<typeof newLife>;
 export class LifeCycle {
   public state: LifeState;
 
-  constructor(readonly species: FishSpecies) {
-    this.state = newLife(species, false);
+  constructor(readonly species: FishSpecies, initial: LifeState = newLife(species, false)) {
+    this.state = initial;
   }
 
   public get mature(): boolean { return this.state.age >= this.state.lifetime * 0.09; }

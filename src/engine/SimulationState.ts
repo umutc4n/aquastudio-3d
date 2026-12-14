@@ -1,5 +1,6 @@
 import { SPEEDS, type SimulationClock } from './SimulationClock';
 import type { LifeState } from './fish/LifeCycle';
+import { validFishName } from './fish/FishName';
 import { FISH_SPECIES, getSpeciesById } from '../data/fishSpecies';
 import type { EcosystemEvent, WaterType } from '../types/aquarium';
 import { COLUMNS, ROWS } from './ecology/GlassBiofilm';
@@ -61,6 +62,7 @@ function validPopulation(pop: SimulationState['population'], type: WaterType): b
     const sp = f && getSpeciesById(f.species);
     if (!sp || sp.waterType !== type || !between(f.size, sp.minSizeCm * 0.3, sp.maxSizeCm) || !validLife(f.life)
       || typeof f.uid !== 'string' || !/^fish-[1-9][0-9]*$/.test(f.uid)
+      || (f.name !== undefined && !validFishName(f.name))
       || seen.has(f.uid) || !(Number(f.uid.slice(5)) < pop.nextUid)
       || !vector(f.position) || !vector(f.velocity) || !between(f.hunger, 0, 100)
       || !between(f.health, 0, 100) || !between(f.stress, 0, 100)

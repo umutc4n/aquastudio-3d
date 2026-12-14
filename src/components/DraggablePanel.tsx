@@ -42,7 +42,7 @@ export const DraggablePanel: React.FC<DraggablePanelProps> = ({
   const clampPosition = useCallback((x: number, y: number) => {
     const el = panelRef.current;
     const panelW = el ? el.offsetWidth : 304;
-    const panelH = el ? Math.min(el.offsetHeight, 120) : 72;
+    const panelH = el?.offsetHeight ?? 72;
     const maxX = Math.max(EDGE_MARGIN, window.innerWidth - panelW - EDGE_MARGIN);
     const maxY = Math.max(EDGE_MARGIN, window.innerHeight - panelH - EDGE_MARGIN);
     return {
@@ -53,11 +53,19 @@ export const DraggablePanel: React.FC<DraggablePanelProps> = ({
 
   useEffect(() => {
     const handleResize = () => {
-      setPosition((prev) => clampPosition(prev.x, prev.y));
+      setPosition((prev) => {
+        const next = clampPosition(prev.x, prev.y);
+        return prev.x === next.x && prev.y === next.y ? prev : next;
+      });
     };
     handleResize();
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const observer = new ResizeObserver(handleResize);
+    if (panelRef.current) observer.observe(panelRef.current);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', handleResize);
+    };
   }, [clampPosition]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -119,6 +127,7 @@ export const DraggablePanel: React.FC<DraggablePanelProps> = ({
       style={{
         left: `${position.x}px`,
         top: `${position.y}px`,
+        maxWidth: `calc(100vw - ${EDGE_MARGIN * 2}px)`,
         zIndex,
       }}
       className={`fixed ${widthClass} ${maxHeightClass} flex flex-col rounded-xl border border-white/[0.09] bg-[#121417]/88 backdrop-blur-md shadow-[0_16px_44px_rgba(0,0,0,0.52)] animate-panel-enter transition-colors ${

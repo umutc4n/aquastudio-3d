@@ -10,6 +10,7 @@ import {
   AppMode,
   AquariumExportPayload,
   EcosystemEvent,
+  FishSexChoice,
   LightingPreset,
   PlacedDecorData,
   TankSizeCm,
@@ -359,6 +360,7 @@ export class AquariumEngine {
     this.camera.position.copy(this.defaultCamPos);
     this.controls.target.copy(this.defaultTarget);
     this.controls.update();
+    this.emitStats();
   }
 
   private resetSelection(): void {
@@ -409,53 +411,70 @@ export class AquariumEngine {
     this.emitStats();
   }
 
-  public addFish(speciesId: string): { ok: boolean; reason?: string } {
+  public addFish(speciesId: string, sex: FishSexChoice = 'random') {
     const sp = getSpeciesById(speciesId);
-    if (!sp) return { ok: false };
+    if (!sp) return { ok: false, reason: 'Balık türü bulunamadı.' } as const;
     if (sp.waterType !== this.waterType) {
       const targetLabel = this.waterType === 'freshwater' ? 'tatlı su' : 'deniz suyu';
       const fishLabel = sp.waterType === 'freshwater' ? 'tatlı su' : 'deniz suyu';
       return {
-        ok: false,
+        ok: false as const,
         reason: `${sp.name} bir ${fishLabel} türüdür; ${targetLabel} akvaryumuna eklenemez.`,
       };
     }
-    const fish = this.fishManager.addFish(speciesId, computeVolumeLiters(this.tankSize));
-    fish?.bounds.constrain(this.water.level, this.solids);
-    if (fish?.rig.puffer) {
-      this.inspection.follow(fish, true);
-      this.callbacks.onFishSelect(fish.species.id, fish.uid);
-    }
+    const fish = this.fishManager.addFish(speciesId, computeVolumeLiters(this.tankSize), { sex });
+    if (!fish) return { ok: false, reason: 'Balık eklenemedi.' } as const;
+    fish.bounds.constrain(this.water.level, this.solids);
     this.persistLayout();
     this.emitStats();
-    return { ok: true };
+    return { ok: true, name: fish.name, female: fish.life.state.female } as const;
+  }
+
+  public renameFish(uid: string, name: string): boolean {
+    if (!this.fishManager.getEntityByUid(uid)?.rename(name)) return false;
+    this.persistLayout();
+    this.emitStats();
+    return true;
   }
 
   public removeFish(speciesId: string): void {
     this.fishManager.removeOneFishOfSpecies(speciesId);
+    if (!this.fishManager.getSelectedFish()) this.inspection.stop();
     this.persistLayout();
     this.emitStats();
   }
 
-  public followIndividual(uid: string): void {
+  public selectIndividual(uid: string): void {
     const fish = this.fishManager.getEntityByUid(uid);
     if (!fish) return;
-    this.inspection.follow(fish, true);
+    this.inspection.select(fish);
+    this.callbacks.onFishSelect(fish.species.id, uid);
     this.emitStats();
   }
 
-  public focusSpecies(speciesId: string, closeUp = false): void {
+  private speciesTarget(speciesId: string) {
     const selected = this.fishManager.getSelectedFish();
-    const fish = selected?.species.id === speciesId ? selected : this.fishManager.findFirstFishOfSpecies(speciesId);
-    if (!fish) return this.inspection.stop();
-    this.inspection.follow(fish, closeUp);
-    this.callbacks.onFishSelect(fish.species.id, fish.uid);
+    return selected?.species.id === speciesId ? selected : this.fishManager.findFirstFishOfSpecies(speciesId);
+  }
+
+  public selectSpecies(speciesId: string): void {
+    this.inspection.select(this.speciesTarget(speciesId));
+    this.emitStats();
+  }
+
+  public toggleFollow(speciesId: string): void {
+    const fish = this.speciesTarget(speciesId);
+    if (!fish) return;
+    this.inspection.toggleFollow(fish);
     this.emitStats();
   }
 
   public showInflation(speciesId: string): void {
-    this.focusSpecies(speciesId, true);
-    this.fishManager.getSelectedFish()?.rig.puffer?.inflate(true);
+    const fish = this.speciesTarget(speciesId);
+    if (!fish?.rig.puffer) return;
+    this.inspection.select(fish);
+    fish.rig.puffer.inflate(true);
+    this.emitStats();
   }
 
   public stopFollowingFish(): void {
@@ -588,7 +607,7 @@ export class AquariumEngine {
     }
     for (const fish of individuals) {
       if (fish.sick || fish.stress > 45 || fish.health < 65) {
-        const name = getSpeciesById(fish.speciesId)?.name;
+        const name = fish.name + ' (' + getSpeciesById(fish.speciesId)?.name + ')';
         warnings.push(name + (fish.sick ? ' hasta' : '') + ' · Sağlık %' + fish.health + ' · ' + (fish.cause || 'Toparlanıyor'));
         break;
       }
@@ -600,6 +619,7 @@ export class AquariumEngine {
     const speciesCounts = this.fishManager.getSpeciesCounts();
     this.callbacks.onStatsChange({
       totalFish: this.fishManager.getTotalFishCount(),
+      followingUid: this.inspection.followingUid,
       individuals: this.fishManager.getIndividuals(),
       time: this.clock.label, paused: this.clock.paused, speed: this.clock.speed,
       automatic: this.clock.automatic,
@@ -749,12 +769,7 @@ export class AquariumEngine {
       const uid = fishHits[0].object.userData.fishUid as string | undefined;
       const speciesId = fishHits[0].object.userData.speciesId as string | undefined;
       if (uid && speciesId) {
-        const fish = this.fishManager.getEntityByUid(uid);
-        if (!fish) return;
-        this.inspection.follow(fish, true);
-        fish.rig.puffer?.inflate(true);
-        this.callbacks.onFishSelect(speciesId, uid);
-        this.emitStats();
+        this.selectIndividual(uid);
         return;
       }
     }
@@ -808,6 +823,7 @@ export class AquariumEngine {
     if (!document.hidden) this.clock.advance(elapsed, this.simulate);
     this.inspection.update(Math.min(0.05, elapsed));
     this.controls.update();
+    this.fishManager.updateHighlights(this.camera);
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -828,7 +844,7 @@ export class AquariumEngine {
     this.decorManager.update(dt, this.water.leafGrowth, this.water.flow);
     this.particles.update(dt);
 
-    this.fishManager.update(dt, this.camera, {
+    this.fishManager.update(dt, {
       water: this.water.readings,
       lighting: this.lighting,
       obstacleBoxes: this.solids,
@@ -848,8 +864,8 @@ export class AquariumEngine {
       onPredation: (predator, prey) => {
         const killed = this.fishManager.killFish(prey.uid);
         if (!killed) return;
-        this.recordEvent(predator.species.name + ' (' + predator.sizeCm.toFixed(1)
-          + ' cm), ' + prey.species.name + ' (' + prey.sizeCm.toFixed(1) + ' cm) avladı.');
+        this.recordEvent(predator.name + ' (' + predator.species.name + ', ' + predator.sizeCm.toFixed(1)
+          + ' cm), ' + prey.name + ' (' + prey.species.name + ', ' + prey.sizeCm.toFixed(1) + ' cm) avladı.');
       },
     });
     this.broadcastStats(dt);

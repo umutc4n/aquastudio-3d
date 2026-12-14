@@ -6,7 +6,6 @@ import type { FishManager } from '../FishManager';
 export class FishInspection {
   private uid: string | null = null;
   private readonly previousTarget = new Vector3();
-  private closeUp = false;
   private viewHeight = 1;
 
   constructor(
@@ -15,11 +14,22 @@ export class FishInspection {
     private readonly population: FishManager,
   ) {}
 
-  public follow(fish: FishEntity, closeUp: boolean): void {
+  public get followingUid(): string | null { return this.uid; }
+
+  public select(fish?: FishEntity): void {
+    if (this.uid && this.uid !== fish?.uid) this.stop();
+    this.population.setSelectedFish(fish?.uid ?? null);
+  }
+
+  public toggleFollow(fish: FishEntity): void {
+    if (this.uid === fish.uid) {
+      this.stop();
+      this.select(fish);
+      return;
+    }
     if (!this.uid) this.previousTarget.copy(this.target);
     this.uid = fish.uid;
     this.population.setSelectedFish(fish.uid);
-    this.closeUp = closeUp;
     const distance = this.camera.position.distanceTo(fish.position);
     this.viewHeight = 2 * distance * Math.tan(MathUtils.degToRad(this.camera.fov / 2));
   }
@@ -35,10 +45,9 @@ export class FishInspection {
     if (!this.uid) return;
     const fish = this.population.getEntityByUid(this.uid);
     if (!fish) return this.stop();
-    const rate = this.closeUp ? 12 : 3.5;
-    this.target.lerp(fish.position, 1 - Math.exp(-dt * rate));
+    this.target.lerp(fish.position, 1 - Math.exp(-dt * 12));
     const span = fish.rig.root.scale.x * fish.rig.turnDiameter;
-    const zoom = this.closeUp ? MathUtils.clamp(0.445 * this.viewHeight / span, 1, 12) : 1;
+    const zoom = MathUtils.clamp(0.445 * this.viewHeight / span, 1, 12);
     const diff = zoom - this.camera.zoom;
     this.setZoom(Math.abs(diff) < 0.001 ? zoom : this.camera.zoom + diff * (1 - Math.exp(-dt * 5)));
   }

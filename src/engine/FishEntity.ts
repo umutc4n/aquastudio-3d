@@ -1,4 +1,5 @@
-import { LifeCycle } from './fish/LifeCycle';
+import { LifeCycle, type LifeState } from './fish/LifeCycle';
+import { defaultFishName, validFishName } from './fish/FishName';
 import { FishPhysiology } from './fish/FishPhysiology';
 import { FishAnimator } from './fish/FishAnimator';
 import { GlassCleaner } from './fish/GlassCleaner';
@@ -29,6 +30,16 @@ export interface TankBehaviorContext {
 
 export class FishEntity {
   public readonly uid: string;
+  private individualName: string;
+
+  public get name(): string { return this.individualName; }
+
+  public rename(input: string): boolean {
+    const name = input.trim();
+    if (!validFishName(name)) return false;
+    this.individualName = name;
+    return true;
+  }
   public readonly species: FishSpecies;
   public readonly rig: BuiltFishRig;
   public readonly position: THREE.Vector3;
@@ -71,12 +82,14 @@ export class FishEntity {
     rig: BuiltFishRig,
     startPos: THREE.Vector3,
     sizeCm: number,
-    waterLevel = TANK_DIMENSIONS.waterLevel
+    waterLevel = TANK_DIMENSIONS.waterLevel,
+    life?: LifeState
   ) {
     this.uid = uid;
+    this.individualName = defaultFishName(uid);
     this.species = species;
     this.physiology = new FishPhysiology(species);
-    this.life = new LifeCycle(species);
+    this.life = new LifeCycle(species, life);
     this.rig = rig;
     this.sizeCm = sizeCm;
     this.position = startPos.clone();
@@ -104,7 +117,7 @@ export class FishEntity {
         cause: this.physiology.cause, gasping: this.physiology.gasping,
         resting: this.physiology.resting, rate: this.physiology.metabolicRate,
       },
-      uid: this.uid, species: this.species.id, size: this.sizeCm,
+      uid: this.uid, name: this.name, species: this.species.id, size: this.sizeCm,
       position: this.position.toArray(), velocity: this.velocity.toArray(),
       hunger: this.hunger, health: this.physiology.health, stress: this.physiology.stress,
       gut: this.gutMass, digestion: Math.max(0, this.digestionTimer),
@@ -113,6 +126,7 @@ export class FishEntity {
   }
 
   public restore(state: ReturnType<FishEntity['snapshot']>, level: number): void {
+    this.individualName = state.name ?? defaultFishName(this.uid);
     this.position.fromArray(state.position);
     this.velocity.fromArray(state.velocity);
     this.currentSpeed = this.velocity.length();

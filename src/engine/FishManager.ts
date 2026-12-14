@@ -3,7 +3,7 @@ import { FishContacts } from './fish/FishContacts';
 import { disposeMeshes } from './disposeMeshes';
 import * as THREE from 'three';
 import { FISH_SPECIES, getEffectiveMaxSizeCm, getSpeciesById } from '../data/fishSpecies';
-import { WaterType } from '../types/aquarium';
+import { FishSexChoice, WaterType } from '../types/aquarium';
 import { getSandHeight, TANK_DIMENSIONS } from './constants';
 import { FishEntity, TankBehaviorContext } from './FishEntity';
 import { FishMeshFactory } from './FishMeshFactory';
@@ -159,12 +159,14 @@ export class FishManager {
     this.exposureTime = state.exposure ?? 0;
     for (const sp of FISH_SPECIES) this.speciesSizesCm[sp.id] = state.sizes[sp.id];
     for (const saved of state.fish) {
-      const fish = this.addFish(saved.species, volume, saved.uid);
+      const fish = this.addFish(saved.species, volume, { uid: saved.uid });
       fish?.restore(saved, this.waterLevel);
     }
   }
 
-  public addFish(speciesId: string, volumeLiters = 225, savedUid?: string): FishEntity | null {
+  public addFish(speciesId: string, volumeLiters = 225,
+    { uid: savedUid, sex = 'random', juvenile = false }: { uid?: string; sex?: FishSexChoice; juvenile?: boolean } = {}
+  ): FishEntity | null {
     const species = getSpeciesById(speciesId);
     if (!species) return null;
 
@@ -174,7 +176,7 @@ export class FishManager {
       species.minSizeCm,
       Math.min(maxAllowed, this.speciesSizesCm[speciesId] ?? species.minSizeCm)
     );
-    if (!savedUid) this.speciesSizesCm[speciesId] = Number(chosenCm.toFixed(1));
+    if (!savedUid && !juvenile) this.speciesSizesCm[speciesId] = Number(chosenCm.toFixed(1));
 
     const rig = this.factory.createFish(species, uid, chosenCm);
 
@@ -186,7 +188,8 @@ export class FishManager {
     else if (species.swimZone === 'bottom') y = sandY + 0.35;
     else y = sandY + (this.waterLevel - sandY) * 0.5;
 
-    const entity = new FishEntity(uid, species, rig, new THREE.Vector3(x, y, z), chosenCm, this.waterLevel);
+    const entity = new FishEntity(uid, species, rig, new THREE.Vector3(x, y, z),
+      chosenCm, this.waterLevel, newLife(species, juvenile, sex));
     this.entities.push(entity);
     this.group.add(rig.root);
     return entity;
@@ -209,7 +212,7 @@ export class FishManager {
 
   public getIndividuals() {
     return this.entities.map(fish => ({
-      uid: fish.uid, speciesId: fish.species.id, size: fish.sizeCm,
+      uid: fish.uid, name: fish.name, speciesId: fish.species.id, size: fish.sizeCm,
       selected: fish.uid === this.selectedUid,
       stage: fish.life.stage, age: fish.life.state.age, female: fish.life.state.female,
       brood: fish.life.state.brood, sick: fish.life.ill,
@@ -234,7 +237,7 @@ export class FishManager {
       const maxSize = getEffectiveMaxSizeCm(fish.species, ctx.water.liters);
       const life = fish.life;
       const result = life.step(elapsed, fish.physiology, fish.hunger, fish.sizeCm, maxSize);
-      const name = fish.species.name + ' #' + fish.uid.slice(5);
+      const name = fish.name + ' (' + fish.species.name + ')';
       if (result.cause) {
         this.killFish(fish.uid);
         ctx.onProduceWaste(fish.position, Math.max(0.25, (fish.sizeCm / 6) ** 1.8));
@@ -248,13 +251,12 @@ export class FishManager {
           ctx.onLifeEvent(name + ' için yavru gelişimi durdu.');
           continue;
         }
-        const child = this.addFish(fish.species.id, ctx.water.liters, 'fish-' + this.nextUid++);
+        const child = this.addFish(fish.species.id, ctx.water.liters, { juvenile: true });
         if (child) {
-          child.life.state = newLife(fish.species, true);
           child.position.copy(fish.position);
           child.setSizeCm(fish.species.minSizeCm * 0.3, this.waterLevel);
           child.bounds.constrain(this.waterLevel, ctx.obstacleBoxes);
-          ctx.onLifeEvent(name + ' için bir yavru dünyaya geldi.');
+          ctx.onLifeEvent(name + ' adlı balığın yavrusu ' + child.name + ' dünyaya geldi.');
         }
       }
     }
@@ -265,7 +267,7 @@ export class FishManager {
         && !other.life.state.female && other.life.canPair);
       if (mate) {
         fish.life.pair(mate.life);
-        ctx.onLifeEvent(fish.species.name + ' çifti üreme dönemine girdi.');
+        ctx.onLifeEvent(fish.name + ' ve ' + mate.name + ' üreme dönemine girdi.');
       }
     }
   }
@@ -307,7 +309,7 @@ export class FishManager {
     this.hoveredUid = uid;
   }
 
-  public update(dt: number, camera: THREE.Camera, ctx: TankBehaviorContext): void {
+  public update(dt: number, ctx: TankBehaviorContext): void {
     this.elapsed += dt;
 
     this.waterLevel = ctx.waterLevel;
@@ -317,10 +319,12 @@ export class FishManager {
     for (const fish of this.frame) fish.update(dt, this.frame, ctx);
     this.frame.length = 0;
     this.contacts.resolve(this.entities, ctx);
+  }
 
-    // Update billboarded selection & hover rings
+  /** Camera and selection remain interactive even while simulation time is paused. */
+  public updateHighlights(camera: THREE.PerspectiveCamera): void {
     const selected = this.selectedUid ? this.getEntityByUid(this.selectedUid) : undefined;
-    if (selected && camera instanceof THREE.PerspectiveCamera && camera.zoom <= 1) {
+    if (selected && camera.zoom <= 1) {
       this.highlightRing.visible = true;
       this.highlightRing.position.copy(selected.position);
       this.highlightRing.quaternion.copy(camera.quaternion);

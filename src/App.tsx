@@ -14,6 +14,7 @@ import { generateFishThumbnails } from './engine/SpeciesThumbnailGenerator';
 import {
   AppMode,
   AquariumExportPayload,
+  FishSexChoice,
   FishSpecies,
   LightingPreset,
   PlacedDecorData,
@@ -23,6 +24,7 @@ import {
 } from './types/aquarium';
 
 const INITIAL_STATS: TankStats = {
+  followingUid: null,
   totalFish: 0,
   individuals: [],
   paused: false, automatic: true, time: '1. gün · 08:00', speed: 1,
@@ -93,7 +95,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'h' || e.key === 'H') {
         setPhotoMode((p) => !p);
       }
@@ -226,18 +228,15 @@ export const App: React.FC = () => {
     setSelectedSpeciesId(species.id);
     setSettingsOpen(false);
     setTopPanel('right');
-    engineRef.current?.focusSpecies(species.id);
+    engineRef.current?.selectSpecies(species.id);
   }, []);
 
   const handleAddFish = useCallback(
-    (speciesId: string) => {
-      const res = engineRef.current?.addFish(speciesId);
-      if (res && !res.ok && res.reason) {
-        showToast(res.reason);
-        return;
-      }
-      const sp = getSpeciesById(speciesId);
-      if (sp) showToast(`${sp.name} akvaryuma eklendi`);
+    (speciesId: string, sex: FishSexChoice = 'random') => {
+      const res = engineRef.current?.addFish(speciesId, sex);
+      if (!res) return;
+      if (!res.ok) return showToast(res.reason);
+      showToast(`${res.name} · ${res.female ? 'Dişi' : 'Erkek'} · ${getSpeciesById(speciesId)?.name} eklendi`);
     },
     [showToast]
   );
@@ -324,7 +323,7 @@ export const App: React.FC = () => {
   let bottomHint =
     stats.totalFish === 0 && stats.totalDecor === 0
       ? 'Akvaryum boş — soldan balık ekle veya Dizayn sekmesinden dekor/hava taşı yerleştir'
-      : 'Bir balığa tıklayarak tür bilgilerini ve boyunu ayarla • Sürükle: Döndür • H: İzleme Modu';
+      : 'Balığa tıkla ve adını düzenle • Takip Et ile yakınlaş • H ile izleme modu';
   if (mode === 'design') {
     if (placingCatalogId) {
       bottomHint = 'Yerleştirmek için akvaryum kumuna tıkla • R: Döndür • ESC: İptal';
@@ -439,7 +438,9 @@ export const App: React.FC = () => {
               <SpeciesDetailPanel
                 species={selectedSpecies}
                 individuals={stats.individuals.filter(fish => fish.speciesId === selectedSpecies.id)}
-                onFollow={uid => engineRef.current?.followIndividual(uid)}
+                onSelect={uid => engineRef.current?.selectIndividual(uid)}
+                onRename={(uid, name) => engineRef.current?.renameFish(uid, name) ?? false}
+                followingUid={stats.followingUid}
                 thumbnailUrl={fishThumbnails[selectedSpecies.id]}
                 activeWaterType={stats.waterType}
                 volumeLiters={stats.volumeLiters}
@@ -448,10 +449,10 @@ export const App: React.FC = () => {
                 }
                 countInTank={stats.speciesCounts[selectedSpecies.id] ?? 0}
                 onChangeSizeCm={(cm) => handleChangeSpeciesSizeCm(selectedSpecies.id, cm)}
-                onAddFish={() => handleAddFish(selectedSpecies.id)}
+                onAddFish={sex => handleAddFish(selectedSpecies.id, sex)}
                 onRemoveFish={() => handleRemoveFish(selectedSpecies.id)}
                 onInflate={() => engineRef.current?.showInflation(selectedSpecies.id)}
-                onFocusFish={() => engineRef.current?.focusSpecies(selectedSpecies.id, true)}
+                onFocusFish={() => engineRef.current?.toggleFollow(selectedSpecies.id)}
                 onClose={() => {
                   setSelectedSpeciesId(null);
                   engineRef.current?.stopFollowingFish();
@@ -495,7 +496,7 @@ export const App: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg border border-white/15 bg-[#121417]/92 backdrop-blur-md text-xs font-medium text-stone-100 shadow-xl animate-panel-enter pointer-events-none"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-40 w-max max-w-[90vw] break-words px-3.5 py-1.5 rounded-lg border border-white/15 bg-[#121417]/92 backdrop-blur-md text-xs font-medium text-stone-100 shadow-xl animate-panel-enter pointer-events-none"
         >
           {toastMessage}
         </div>

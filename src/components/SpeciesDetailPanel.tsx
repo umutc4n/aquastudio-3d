@@ -1,20 +1,20 @@
 import React from 'react';
 import { Crosshair, Info, Minus, Plus, Ruler, ShieldAlert } from 'lucide-react';
 import { getEffectiveMaxSizeCm } from '../data/fishSpecies';
-import { FishSpecies, IndividualStats, TrophicRole, WaterType } from '../types/aquarium';
+import { FishSpecies, FishSexChoice, TrophicRole, WaterType } from '../types/aquarium';
 import { DraggablePanel } from './DraggablePanel';
+import { FishIndividuals, type FishIndividualsProps } from './FishIndividuals';
 
-interface SpeciesDetailPanelProps {
+interface SpeciesDetailPanelProps extends FishIndividualsProps {
   species: FishSpecies;
-  individuals: IndividualStats[];
-  onFollow: (id: string) => void;
+  followingUid: string | null;
   thumbnailUrl?: string;
   activeWaterType: WaterType;
   volumeLiters: number;
   currentSizeCm: number;
   countInTank: number;
   onChangeSizeCm: (cm: number) => void;
-  onAddFish: () => void;
+  onAddFish: (sex: FishSexChoice) => void;
   onRemoveFish: () => void;
   onInflate: () => void;
   onFocusFish: () => void;
@@ -33,7 +33,9 @@ const TROPHIC_LABELS: Record<TrophicRole, string> = {
 export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
   species,
   individuals,
-  onFollow,
+  followingUid,
+  onSelect,
+  onRename,
   thumbnailUrl,
   activeWaterType,
   volumeLiters,
@@ -48,6 +50,7 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
   zIndex,
   onFocus,
 }) => {
+  const following = individuals.some(fish => fish.uid === followingUid);
   const initialX = Math.max(14, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 348);
   const effectiveMaxCm = getEffectiveMaxSizeCm(species, volumeLiters);
   const clampedSize = Math.max(species.minSizeCm, Math.min(effectiveMaxCm, currentSizeCm));
@@ -106,41 +109,28 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
         )}
       </div>
 
-      {individuals.length > 0 && (
-        <section aria-label="Bireysel sağlık" className="mb-3">
-          <h3 className="mb-1.5 text-[11px] text-zinc-400">Bireysel sağlık · Yakından izlemek için seç</h3>
-          <div className="max-h-36 space-y-1 overflow-y-auto">
-            {individuals.map(fish => (
-              <button key={fish.uid} type="button" aria-pressed={fish.selected}
-                onClick={() => onFollow(fish.uid)}
-                className="w-full rounded-lg bg-white/5 p-2 text-left text-[11px] text-stone-300 hover:bg-white/10 aria-pressed:bg-cyan-300/10 motion-safe:transition-colors focus-visible:outline-cyan-200">
-                <span className="flex justify-between text-stone-100">
-                  <strong>#{fish.uid.slice(5)} · {fish.size.toFixed(1)} cm</strong>
-                  <span>Sağlık %{fish.health}</span>
-                </span>
-                <span className="block my-0.5 text-zinc-400">
-                  {fish.stage} · {fish.female ? 'Dişi' : 'Erkek'} · {Math.floor(fish.age)} günlük
-                  {fish.brood > 0 && ' · Yavru gelişimi ' + Math.ceil(fish.brood) + ' gün'}
-                </span>
-                {fish.sick && <strong className="text-amber-300">Hasta · </strong>}
-                <span>Açlık %{fish.hunger} · Stres %{fish.stress}</span>
-                {fish.cause && <span className="text-amber-200"> · {fish.cause}</span>}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+      <FishIndividuals individuals={individuals} onSelect={onSelect} onRename={onRename} />
 
-      {/* Action Buttons */}
-      <div className="grid grid-cols-3 gap-1.5 mb-3">
-        <button
-          type="button"
-          onClick={onAddFish}
-          className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-white text-zinc-950 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-stone-300"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          Ekle
+      <form key={species.id} className="mb-1.5 flex items-center gap-2" onSubmit={e => {
+        e.preventDefault();
+        const sex = new FormData(e.currentTarget).get('sex');
+        onAddFish(sex === 'female' || sex === 'male' ? sex : 'random');
+      }}>
+        <label className="flex min-w-0 flex-1 items-center justify-between gap-1 text-[11px] text-zinc-300">
+          Yeni balık
+          <select name="sex" aria-label="Yeni balığın cinsiyeti" defaultValue="random"
+            className="flex-1 rounded-lg border border-white/10 bg-zinc-900 px-1.5 py-1.5 text-xs text-white focus-visible:outline-cyan-200">
+            <option value="random">Rastgele</option>
+            <option value="female">Dişi</option>
+            <option value="male">Erkek</option>
+          </select>
+        </label>
+        <button type="submit" disabled={species.waterType !== activeWaterType}
+          className="flex w-24 items-center justify-center gap-1 rounded-lg bg-stone-100 py-1.5 text-xs font-medium text-zinc-950 hover:bg-white disabled:opacity-40 motion-safe:transition-colors focus-visible:outline-cyan-200">
+          <Plus className="size-3.5" /> Ekle
         </button>
+      </form>
+      <div className="mb-3 grid grid-cols-2 gap-1.5">
         <button
           type="button"
           onClick={onRemoveFish}
@@ -157,7 +147,7 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
           className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] text-stone-200 text-xs font-medium disabled:opacity-30 disabled:pointer-events-none transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-stone-300"
         >
           <Crosshair className="w-3.5 h-3.5" />
-          Takip Et
+          {following ? 'Takibi bırak' : 'Takip Et'}
         </button>
       </div>
 
@@ -167,7 +157,7 @@ export const SpeciesDetailPanel: React.FC<SpeciesDetailPanelProps> = ({
           onClick={onInflate}
           className="mb-3 w-full rounded-lg border border-cyan-200/30 bg-cyan-200/10 py-2 text-xs font-medium text-cyan-100 motion-safe:transition-colors hover:bg-cyan-200/20 focus-visible:outline focus-visible:outline-cyan-200"
         >
-          Şişmeyi yakından izle
+          Şişmeyi izle
         </button>
       )}
 

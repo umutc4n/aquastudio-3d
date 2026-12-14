@@ -25,8 +25,10 @@ Bir parça yem dibe çöktüğünde onu bir çöpçü balığı yiyebilir. Yenme
 | İşlem | Nasıl yapılır? |
 | --- | --- |
 | Kamerayı çevirme ve yakınlaştırma | Sahneyi sürükleyin ve fare tekerleğini kullanın. |
-| Bir balığı takip etme | Balığa tıklayın veya tür panelinde bireyi seçin. **Takip Et** yakın çekimi açar. |
-| Takipten çıkma | **Esc** tuşuna basın veya tür panelini kapatın. **Kamerayı sıfırla** genel görünüme döner. |
+| Balık seçme | Akvaryumdaki balığa veya tür panelinde **Balıklarım** listesindeki adına tıklayın. Ekleme ve seçim kamerayı yakınlaştırmaz. |
+| Yakından izleme | Seçtiğiniz balık için **Takip Et** düğmesini kullanın. **Takibi bırak** önceki açıya döner. **Esc** ve paneli kapatma da takibi bitirir. **Kamerayı sıfırla** genel görünüme döner. |
+| Ad değiştirme | **Balıklarım** listesindeki kaleme tıklayın. En fazla 24 karakter yazıp **Enter** veya onay işaretiyle kaydedin. **Esc** düzenlemeyi iptal eder. |
+| Cinsiyet seçme | Tür panelinde **Yeni balık** satırından **Dişi**, **Erkek** veya **Rastgele** seçip **Ekle**’ye basın. Soldaki **+** ile hızlı eklemede ve doğumlarda cinsiyet rastgele belirlenir. |
 | Dekor düzenleme | **Dizayn** sekmesinden dekor seçip kuma tıklayın. **R** döndürür, **Esc** yerleştirmeyi iptal eder, **Delete** seçili dekoru kaldırır. |
 | Panel taşıma | Tutamağı sürükleyin veya tutamağa odaklanıp yön tuşlarını kullanın. **Shift** adımı büyütür, **Home** konumu sıfırlar. |
 | Fotoğraf çekme | **H** ile izleme moduna geçin ve **PNG İndir** düğmesini kullanın. |
@@ -53,7 +55,8 @@ Tatlı su ve deniz suyu kataloglarında **12’şer tür** bulunur. Tür panelin
 
 - **Davranış** — Sürü büyüklüğü, yakındaki avcılar, su sıcaklığı, pH ve oksijen balıkların davranışını etkiler. Oksijen düştüğünde balıklar yüzeye yönelebilir. Uzun süren stres hastalığa, açlık ve ağır koşullar ölüme yol açabilir. Avlanma dışındaki ölümler organik yüke eklenir.
 - **Büyüme ve üreme** — Beslenen yavrular büyür. Yeterli alana sahip, sağlıklı, aynı türden yetişkin dişi ve erkek bir gün uygun koşullarda kalırsa eşleşebilir. Kalabalık ve stres yavru gelişimini durdurabilir. Boy sürgüsü yeni balıkları ve yetişkinleri etkiler.
-- **Savunma** — Cüce Balon Balığı ve Dikenli Balon Balığı bir avcı yaklaştığında şişebilir. Tür panelindeki **Şişmeyi yakından izle** düğmesiyle hareketi tekrar oynatabilirsiniz.
+- **Bireyler** — Her balık otomatik bir ad alır. Aynı adlı balıkları numaralarından ayırt edebilirsiniz. Ad değişikliği mevcut cinsiyeti veya üreme durumunu değiştirmez. Sağlık uyarıları ve yeni yaşam olayları balığın adını kullanır.
+- **Savunma** — Cüce Balon Balığı ve Dikenli Balon Balığı bir avcı yaklaştığında şişebilir. **Şişmeyi izle** kamerayı değiştirmeden hareketi başlatır. Duraklatma sırasında animasyon, zaman yeniden akınca ilerler.
 
 | Saat | Otomatik ışık |
 | --- | --- |
@@ -70,7 +73,7 @@ Tatlı su ve deniz suyu akvaryumları ayrı saklanır. Diğer tanka geçtiğiniz
 
 - Uygulama her 10 simülasyon saniyesinde, önemli düzen değişikliklerinde ve sayfadan ayrılırken aynı tarayıcı ve adreste otomatik kayıt alır.
 - Başka bir tarayıcıya veya cihaza taşımak için **Tank → Dışa Aktar** ile JSON dosyasını kaydedin. Hedefte **İçe Aktar** seçeneğini kullanın.
-- Sürüm 2 kaydı balıkları, sağlığı, sindirimi, üremeyi, saati, su kimyasını, bitki büyümesini, cam kolonilerini, yemi, atıkları ve devam eden bakımı içerir. Kamera, kabarcıklar ve geçici animasyonlar yeniden oluşturulur.
+- Sürüm 2 kaydı balıkların adını, cinsiyetini, sağlığını, sindirimini, üremeyi, saati, su kimyasını, bitki büyümesini, cam kolonilerini, yemi, atıkları ve devam eden bakımı içerir. Eski sürüm 2 kayıtlarında adı olmayan balıklara mevcut numaralarından sabit bir ad atanır. Kamera, kabarcıklar ve geçici animasyonlar yeniden oluşturulur.
 
 > [!IMPORTANT]
 > İçe aktarma dosyadaki su tipine ait mevcut kaydı değiştirir. Önce bir kopya dışa aktarın. Aynı adreste iki sekme açıkken son kayıt öncekinin üzerine yazılabilir. Yerel sunucu ve GitHub Pages ayrı tarayıcı depoları kullanır.

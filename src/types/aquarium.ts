@@ -179,8 +179,11 @@ export interface WaterReadings {
   temp: number;
 }
 
+export type FishSexChoice = 'random' | 'female' | 'male';
+
 export interface IndividualStats {
   uid: string;
+  name: string;
   speciesId: string;
   size: number;
   health: number;
@@ -196,6 +199,7 @@ export interface IndividualStats {
 }
 
 export interface TankStats {
+  followingUid: string | null;
   time: string;
   speed: import('../engine/SimulationClock').Speed;
   paused: boolean;
